@@ -17,6 +17,7 @@ from academics.catalog_service import import_catalog_rows
 from academics.bsc_cs_importer import import_bsc_cs_rows, derive_level_from_code
 from academics.ucc_structure_importer import import_ucc_structure
 from students.models import StudentProfile, UniversityStudentRecord
+from students.normalization import normalize_index_number, is_valid_ucc_index_format
 
 
 class CourseCatalogTests(TestCase):
@@ -394,3 +395,55 @@ class CourseCatalogTests(TestCase):
             format="json",
         )
         self.assertEqual(ok_sess.status_code, 201)
+
+    def test_registration_search_hidden_non_teaching_units_and_index_validation(self):
+        col = College.objects.create(name="College of Humanities and Legal Studies", code="CHLS")
+        sob = SchoolFaculty.objects.create(name="School of Business", college=col)
+        acct = Department.objects.create(
+            name="Department of Accounting",
+            code="DA",
+            college=col,
+            school_faculty=sob,
+            faculty="School of Business",
+        )
+        Department.objects.create(
+            name="Consultancy Section",
+            code="CONS",
+            faculty="University-wide & Other",
+        )
+        Programme.objects.create(
+            name="BCom Procurement and Supply Chain Management",
+            code="BCOM-PSM",
+            award="Bachelor of Commerce",
+            award_code="BCom",
+            department=acct,
+        )
+        Programme.objects.create(
+            name="BSc Unassigned Dept Programme",
+            code="BSC-NODEPT",
+            department=None,
+        )
+
+        # Student-facing departments hide non-teaching units without programmes
+        stud_depts = self.client.get("/api/academics/departments/?for_student=true")
+        self.assertEqual(stud_depts.status_code, 200)
+        names = [d["name"] for d in stud_depts.data]
+        self.assertIn("Department of Accounting", names)
+        self.assertNotIn("Consultancy Section", names)
+
+        # Admin / full list keeps Consultancy Section
+        all_depts = self.client.get("/api/academics/departments/")
+        self.assertIn("Consultancy Section", [d["name"] for d in all_depts.data])
+
+        # Programmes include unassigned-department programmes
+        progs = self.client.get("/api/academics/programmes/")
+        prog_names = [p["name"] for p in progs.data]
+        self.assertIn("BCom Procurement and Supply Chain Management", prog_names)
+        self.assertIn("BSc Unassigned Dept Programme", prog_names)
+
+        # Index validation & normalization across all UCC schools
+        self.assertTrue(is_valid_ucc_index_format(normalize_index_number("ps/csc/24/159")))
+        self.assertEqual(normalize_index_number("sb/pcm/25/202"), "SB/PCM/25/0202")
+        self.assertTrue(is_valid_ucc_index_format("SB/PCM/25/0202"))
+        self.assertFalse(is_valid_ucc_index_format("INVALID-123"))
+        self.assertFalse(is_valid_ucc_index_format("PS/CSC/2024/0159"))

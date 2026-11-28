@@ -671,7 +671,7 @@ class RosterAccessRequestListCreateView(APIView):
         idx = normalize_index_number(request.data.get("index_number"))
         if not is_valid_ucc_index_format(idx):
             return Response(
-                {"error": "Provide a valid UCC Index Number in the format PS/CSC/YY/NNNN."},
+                {"error": "Provide a valid UCC Index Number (e.g. PS/CSC/24/0044 or SB/PCM/25/0202)."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if not check_index_rate_limit(idx, "access_request", max_attempts=5, window_seconds=600):

@@ -56,6 +56,19 @@ class DepartmentListCreateView(generics.ListCreateAPIView):
         search = (self.request.query_params.get("search") or "").strip()
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(code__icontains=search))
+        for_student = self.request.query_params.get("for_student", "").lower() in ("true", "1")
+        if for_student:
+            non_teaching_names = [
+                "Consultancy Section",
+                "Office of International Relations",
+                "Institutional Affiliation Office",
+                "Academic Programmes",
+                "Centre for Teaching Support",
+                "College of Education Studies",
+            ]
+            qs = qs.exclude(
+                Q(name__in=non_teaching_names) & Q(programmes__isnull=True)
+            ).distinct()
         return qs
 
     def perform_create(self, serializer):

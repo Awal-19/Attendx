@@ -101,8 +101,10 @@ def import_ucc_structure(dept_rows: list[dict], prog_rows: list[dict], dry_run: 
                 else:
                     counts["schools_updated"] += 1
 
-            dept_obj = Department.objects.filter(code=dept_code).first() or Department.objects.filter(name__iexact=dept_name).first()
+            dept_obj = Department.objects.filter(name__iexact=dept_name).first()
             if not dept_obj:
+                if Department.objects.filter(code=dept_code).exists():
+                    dept_code = _make_code(dept_code[:4], dept_name, existing_dept_codes)
                 dept_obj = Department.objects.create(
                     name=dept_name,
                     code=dept_code,

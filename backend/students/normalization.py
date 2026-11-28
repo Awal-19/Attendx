@@ -3,12 +3,12 @@ from difflib import SequenceMatcher
 from typing import Optional, Tuple
 
 EMAIL_REGEX = re.compile(r"^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$")
-UCC_INDEX_REGEX = re.compile(r"^PS/CSC/\d{2}/\d{4}$")
+UCC_INDEX_REGEX = re.compile(r"^[A-Z]{2}/[A-Z]{2,4}/\d{2}/\d{3,5}$")
 BAD_TLD_TYPOS = {"cim", "con", "yh"}
 
 
 def is_valid_ucc_index_format(normalized_index: Optional[str]) -> bool:
-    """Returns True only if normalized_index strictly matches PS/CSC/YY/NNNN."""
+    """Returns True if normalized_index matches UCC format e.g. PS/CSC/24/0159 or SB/PCM/25/0202."""
     return bool(normalized_index and UCC_INDEX_REGEX.match(normalized_index))
 
 
