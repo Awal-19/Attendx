@@ -1,4 +1,5 @@
 import logging
+import os
 import secrets
 from datetime import timedelta
 
@@ -89,8 +90,20 @@ def issue_and_send_registration_otp(user: User, registry_record: UniversityStude
     has_valid_roster_email = bool(
         roster_email and "@" in roster_email and not roster_email.endswith("@pending.ucc.local")
     )
+    sms_phone = (registry_record.phone_number or user.phone_number or "").strip()
+    has_arkesel = bool(os.getenv("ARKESEL_API_KEY", "").strip())
 
-    if has_valid_roster_email:
+    if sms_phone and (has_arkesel or not has_valid_roster_email):
+        channel = "PHONE"
+        dest_masked = mask_phone(sms_phone)
+        try:
+            get_sms_provider().send_sms(
+                sms_phone,
+                f"Your AttendX UCC verification code is {code}. Expires in 10 minutes.",
+            )
+        except Exception as exc:
+            logger.warning("OTP SMS delivery error for %s: %s", mask_index(registry_record.index_number), exc)
+    elif has_valid_roster_email:
         channel = "EMAIL"
         dest_masked = mask_email(roster_email)
         try:
@@ -109,16 +122,6 @@ def issue_and_send_registration_otp(user: User, registry_record: UniversityStude
             )
         except Exception as exc:
             logger.warning("OTP email delivery error for %s: %s", mask_index(registry_record.index_number), exc)
-    elif registry_record.phone_number:
-        channel = "PHONE"
-        dest_masked = mask_phone(registry_record.phone_number)
-        try:
-            get_sms_provider().send_sms(
-                registry_record.phone_number,
-                f"Your AttendX UCC verification code is {code}. Expires in 10 minutes.",
-            )
-        except Exception as exc:
-            logger.warning("OTP SMS delivery error for %s: %s", mask_index(registry_record.index_number), exc)
     else:
         channel = "EMAIL"
         dest_masked = mask_email(user.email)
