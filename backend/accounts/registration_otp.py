@@ -5,7 +5,6 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
-from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import permissions, status
@@ -16,6 +15,7 @@ from rest_framework.views import APIView
 from notifications.models import Notification
 from students.models import StudentProfile, UniversityStudentRecord
 from students.normalization import is_valid_ucc_index_format, normalize_index_number
+from .messaging_service import get_email_provider, get_sms_provider
 from .models import RegistrationOTP, SecurityAuditLog, User
 from .security_service import get_client_ip, parse_device_info, record_successful_login
 from .serializers import UserProfileSerializer
@@ -94,39 +94,47 @@ def issue_and_send_registration_otp(user: User, registry_record: UniversityStude
         channel = "EMAIL"
         dest_masked = mask_email(roster_email)
         try:
-            send_mail(
-                subject="AttendX UCC – Student Registration Verification Code",
-                message=(
+            get_email_provider().send_html(
+                roster_email,
+                "AttendX UCC – Student Registration Verification Code",
+                (
+                    f"<p>Your AttendX verification code is: "
+                    f"<strong style='font-size:20px;letter-spacing:4px'>{code}</strong></p>"
+                    "<p>This code expires in 10 minutes. Do not share it with anyone.</p>"
+                ),
+                (
                     f"Your AttendX verification code is: {code}\n\n"
                     "This code expires in 10 minutes. Do not share it with anyone."
                 ),
-                from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "AttendX UCC <noreply@ucc.edu.gh>"),
-                recipient_list=[roster_email],
-                fail_silently=True,
             )
         except Exception as exc:
             logger.warning("OTP email delivery error for %s: %s", mask_index(registry_record.index_number), exc)
     elif registry_record.phone_number:
         channel = "PHONE"
         dest_masked = mask_phone(registry_record.phone_number)
-        logger.info(
-            "OTP SMS/WhatsApp dispatch queued for %s (%s)",
-            mask_index(registry_record.index_number),
-            dest_masked,
-        )
+        try:
+            get_sms_provider().send_sms(
+                registry_record.phone_number,
+                f"Your AttendX UCC verification code is {code}. Expires in 10 minutes.",
+            )
+        except Exception as exc:
+            logger.warning("OTP SMS delivery error for %s: %s", mask_index(registry_record.index_number), exc)
     else:
         channel = "EMAIL"
         dest_masked = mask_email(user.email)
         try:
-            send_mail(
-                subject="AttendX UCC – Student Registration Verification Code",
-                message=f"Your AttendX verification code is: {code}\n\nExpires in 10 minutes.",
-                from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "AttendX UCC <noreply@ucc.edu.gh>"),
-                recipient_list=[user.email],
-                fail_silently=True,
+            get_email_provider().send_html(
+                user.email,
+                "AttendX UCC – Student Registration Verification Code",
+                (
+                    f"<p>Your AttendX verification code is: "
+                    f"<strong style='font-size:20px;letter-spacing:4px'>{code}</strong></p>"
+                    "<p>This code expires in 10 minutes. Do not share it with anyone.</p>"
+                ),
+                f"Your AttendX verification code is: {code}\n\nExpires in 10 minutes.",
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("OTP email delivery error for %s: %s", mask_index(registry_record.index_number), exc)
 
     return RegistrationOTP.objects.create(
         user=user,
