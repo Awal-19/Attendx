@@ -192,15 +192,21 @@ class CourseCatalog(models.Model):
         (1, "Semester 1"),
         (2, "Semester 2"),
     )
+    APPROVAL_STATUS_CHOICES = (
+        ("PENDING", "Pending Approval"),
+        ("APPROVED", "Approved"),
+        ("REJECTED", "Rejected"),
+        ("NEEDS_REVIEW", "Needs Review"),
+    )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    course_code = models.CharField(max_length=30, unique=True, db_index=True)
+    course_code = models.CharField(max_length=30, unique=True, null=True, blank=True, db_index=True)
     course_title = models.CharField(max_length=200)
-    credits = models.PositiveSmallIntegerField(default=3)
+    credits = models.PositiveSmallIntegerField(null=True, blank=True, default=None)
     level = models.CharField(max_length=10, choices=LEVEL_CHOICES, default="100", db_index=True)
     semester = models.PositiveSmallIntegerField(choices=SEMESTER_CHOICES, default=1)
     department = models.ForeignKey(
-        Department, on_delete=models.CASCADE, related_name="catalog_courses"
+        Department, on_delete=models.SET_NULL, null=True, blank=True, related_name="catalog_courses"
     )
     programme = models.ForeignKey(
         Programme,
@@ -209,6 +215,26 @@ class CourseCatalog(models.Model):
         blank=True,
         related_name="catalog_courses",
     )
+    approval_status = models.CharField(
+        max_length=15, choices=APPROVAL_STATUS_CHOICES, default="APPROVED", db_index=True
+    )
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_catalog_courses",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_catalog_courses",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True, default="")
+    note = models.TextField(blank=True, default="")
     is_active = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -221,8 +247,10 @@ class CourseCatalog(models.Model):
         ]
 
     def save(self, *args, **kwargs):
-        if self.course_code:
+        if self.course_code and self.course_code.strip():
             self.course_code = normalize_course_code(self.course_code)
+        else:
+            self.course_code = None
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -286,7 +314,7 @@ class Course(models.Model):
     code = models.CharField(max_length=30, unique=True, db_index=True)
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True, default="")
-    credit_hours = models.PositiveSmallIntegerField(default=3)
+    credit_hours = models.PositiveSmallIntegerField(null=True, blank=True, default=None)
     level = models.CharField(max_length=10, choices=LEVEL_CHOICES, default="300", db_index=True)
     department = models.ForeignKey(
         Department, on_delete=models.CASCADE, related_name="courses"

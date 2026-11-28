@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, X, Upload, Edit3, Power } from 'lucide-react';
+import { Plus, Trash2, X, Upload, Edit3, Power, CheckCircle2, XCircle, GitMerge } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -12,6 +12,11 @@ const ManageCourses = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [editingCatalog, setEditingCatalog] = useState(null);
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [mergeForm, setMergeForm] = useState({ source_id: '', target_id: '' });
   const [uploadingCsv, setUploadingCsv] = useState(false);
   const [uploadSummary, setUploadSummary] = useState(null);
   const { addToast } = useToast();
@@ -122,12 +127,12 @@ const ManageCourses = () => {
   const openEditCatalog = (entry) => {
     setEditingCatalog(entry);
     setCatForm({
-      course_code: entry.course_code,
+      course_code: entry.course_code || '',
       course_title: entry.course_title,
-      credits: entry.credits,
+      credits: entry.credits ?? '',
       level: entry.level,
       semester: entry.semester,
-      department: entry.department,
+      department: entry.department || '',
       is_active: entry.is_active,
     });
     setCatalogModalOpen(true);
@@ -135,13 +140,19 @@ const ManageCourses = () => {
 
   const handleSaveCatalog = async (e) => {
     e.preventDefault();
+    const payload = {
+      ...catForm,
+      course_code: catForm.course_code?.trim() || null,
+      credits: catForm.credits === '' || catForm.credits === null ? null : parseInt(catForm.credits, 10),
+      department: catForm.department || null,
+    };
     try {
       if (editingCatalog) {
-        await api.patch(`/academics/catalog/${editingCatalog.id}/`, catForm);
-        addToast(`Updated catalog course ${catForm.course_code}.`, 'success');
+        await api.patch(`/academics/catalog/${editingCatalog.id}/`, payload);
+        addToast(`Updated catalog course ${payload.course_code || catForm.course_title}.`, 'success');
       } else {
-        await api.post('/academics/catalog/', catForm);
-        addToast(`Added catalog course ${catForm.course_code}.`, 'success');
+        await api.post('/academics/catalog/', payload);
+        addToast(`Added catalog course ${payload.course_code || catForm.course_title}.`, 'success');
       }
       setCatalogModalOpen(false);
       loadData();
@@ -152,6 +163,42 @@ const ManageCourses = () => {
         'Could not save catalog course.',
         'error'
       );
+    }
+  };
+
+  const handleApproveCatalog = async (entry) => {
+    try {
+      await api.post(`/academics/catalog/${entry.id}/approve/`);
+      addToast(`Approved ${entry.course_code}.`, 'success');
+      loadData();
+    } catch {
+      addToast('Could not approve course.', 'error');
+    }
+  };
+
+  const handleRejectCatalog = async (e) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    try {
+      await api.post(`/academics/catalog/${rejectTarget.id}/reject/`, { reason: rejectReason });
+      addToast(`Rejected ${rejectTarget.course_code}.`, 'info');
+      setRejectTarget(null);
+      setRejectReason('');
+      loadData();
+    } catch (err) {
+      addToast(err.response?.data?.error || 'Could not reject course.', 'error');
+    }
+  };
+
+  const handleMergeCatalog = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api.post('/academics/catalog/merge/', mergeForm);
+      addToast(res.data.detail, 'success');
+      setMergeModalOpen(false);
+      loadData();
+    } catch (err) {
+      addToast(err.response?.data?.error || 'Merge failed.', 'error');
     }
   };
 
@@ -267,6 +314,34 @@ const ManageCourses = () => {
       )}
 
       {activeTab === 'catalog' ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {['ALL', 'PENDING', 'APPROVED', 'NEEDS_REVIEW', 'REJECTED'].map((st) => (
+                <button
+                  key={st}
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                    statusFilter === st
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {st.replace('_', ' ')}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={() => {
+                setMergeForm({ source_id: catalog[0]?.id || '', target_id: catalog[1]?.id || '' });
+                setMergeModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+            >
+              <GitMerge className="w-3.5 h-3.5" />
+              <span>Merge Duplicates</span>
+            </button>
+          </div>
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -282,34 +357,66 @@ const ManageCourses = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/70 text-xs sm:text-sm">
-                {catalog.map((entry) => (
+                {catalog
+                  .filter((entry) => statusFilter === 'ALL' || entry.approval_status === statusFilter)
+                  .map((entry) => (
                   <tr key={entry.id} className="hover:bg-slate-50">
                     <td className="py-3.5 px-5 font-mono font-bold text-indigo-600">
-                      {entry.course_code}
+                      {entry.course_code || <span className="text-rose-600">MISSING CODE</span>}
                     </td>
                     <td className="py-3.5 px-5 font-semibold text-slate-900">
-                      {entry.course_title}
+                      <p>{entry.course_title}</p>
+                      {entry.note && <p className="text-[11px] text-slate-500 font-normal">{entry.note}</p>}
                     </td>
                     <td className="py-3.5 px-5 text-xs text-slate-600">
                       Level {entry.level} • Sem {entry.semester}
                     </td>
                     <td className="py-3.5 px-5 text-xs font-semibold text-slate-700">
-                      {entry.credits}
+                      {entry.credits != null ? entry.credits : <span className="text-slate-400">not set</span>}
                     </td>
                     <td className="py-3.5 px-5 text-xs font-semibold text-slate-700">
-                      {entry.department_code}
+                      {entry.department_code || <span className="text-amber-600">Unassigned (Service)</span>}
                     </td>
-                    <td className="py-3.5 px-5">
+                    <td className="py-3.5 px-5 space-x-1">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${entry.is_active
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                          entry.approval_status === 'APPROVED'
                             ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-slate-100 text-slate-500'
-                          }`}
+                            : entry.approval_status === 'PENDING'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-rose-100 text-rose-700'
+                        }`}
                       >
-                        {entry.is_active ? 'Active' : 'Inactive'}
+                        {entry.approval_status}
                       </span>
+                      {!entry.is_active && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500">
+                          Inactive
+                        </span>
+                      )}
                     </td>
-                    <td className="py-3.5 px-5 text-right space-x-1">
+                    <td className="py-3.5 px-5 text-right space-x-1 whitespace-nowrap">
+                      {entry.approval_status !== 'APPROVED' && (
+                        <button
+                          onClick={() => handleApproveCatalog(entry)}
+                          className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+                          title="Approve"
+                        >
+                          <CheckCircle2 className="w-4 h-4 inline" />
+                        </button>
+                      )}
+                      {entry.approval_status === 'PENDING' && (
+                        <button
+                          onClick={() => {
+                            setRejectTarget(entry);
+                            setRejectReason('');
+                          }}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          title="Reject"
+                        >
+                          <XCircle className="w-4 h-4 inline" />
+                        </button>
+                      )}
                       <button
                         onClick={() => openEditCatalog(entry)}
                         className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 cursor-pointer"
@@ -330,6 +437,7 @@ const ManageCourses = () => {
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       ) : (
 
@@ -417,16 +525,16 @@ const ManageCourses = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Credits</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Credits (optional)</label>
                   <input
                     type="number"
                     min={1}
                     max={12}
-                    required
                     value={catForm.credits}
                     onChange={(e) =>
-                      setCatForm({ ...catForm, credits: parseInt(e.target.value, 10) || 3 })
+                      setCatForm({ ...catForm, credits: e.target.value })
                     }
+                    placeholder="not set"
                     className="w-full px-3 py-2 rounded-xl border border-slate-300"
                   />
                 </div>
@@ -477,6 +585,7 @@ const ManageCourses = () => {
                   onChange={(e) => setCatForm({ ...catForm, department: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 >
+                  <option value="">Unassigned (Service Course)</option>
                   {departments.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}
@@ -594,6 +703,113 @@ const ManageCourses = () => {
                   className="px-5 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs cursor-pointer"
                 >
                   Create Course
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {rejectTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">
+                Reject {rejectTarget.course_code}
+              </h3>
+              <button onClick={() => setRejectTarget(null)}>
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
+            </div>
+            <form onSubmit={handleRejectCatalog} className="space-y-3 text-xs sm:text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Rejection Reason
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Explain why this course submission is rejected..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRejectTarget(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-rose-600 text-white font-bold text-xs cursor-pointer"
+                >
+                  Confirm Rejection
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {mergeModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Merge Duplicate Catalog Courses</h3>
+              <button onClick={() => setMergeModalOpen(false)}>
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
+            </div>
+            <form onSubmit={handleMergeCatalog} className="space-y-3 text-xs sm:text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Duplicate Course (will be removed)
+                </label>
+                <select
+                  value={mergeForm.source_id}
+                  onChange={(e) => setMergeForm({ ...mergeForm, source_id: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                >
+                  {catalog.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.course_code || 'NO CODE'} — {c.course_title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Canonical Course (will be kept)
+                </label>
+                <select
+                  value={mergeForm.target_id}
+                  onChange={(e) => setMergeForm({ ...mergeForm, target_id: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                >
+                  {catalog.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.course_code || 'NO CODE'} — {c.course_title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setMergeModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-amber-600 text-white font-bold text-xs cursor-pointer"
+                >
+                  Merge Into Canonical
                 </button>
               </div>
             </form>

@@ -128,6 +128,12 @@ class AttendanceSessionListCreateView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        if course.catalog_entry_id and course.catalog_entry.approval_status != "APPROVED":
+            return Response(
+                {"error": "Only approved catalog courses can be used to start QR attendance sessions."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         duration_minutes = int(request.data.get("duration_minutes", 30))
         qr_refresh_seconds = int(request.data.get("qr_refresh_seconds", 60))
         restrict_single_device = bool(request.data.get("restrict_single_device", False))

@@ -1,9 +1,20 @@
+import csv
 import io
+from pathlib import Path
 from django.test import TestCase
 from rest_framework.test import APIClient
 from accounts.models import User
-from academics.models import College, SchoolFaculty, Department, Programme, CourseCatalog, Course
+from academics.models import (
+    College,
+    SchoolFaculty,
+    Department,
+    Programme,
+    ProgrammeCourse,
+    CourseCatalog,
+    Course,
+)
 from academics.catalog_service import import_catalog_rows
+from academics.bsc_cs_importer import import_bsc_cs_rows, derive_level_from_code
 from academics.ucc_structure_importer import import_ucc_structure
 from students.models import StudentProfile, UniversityStudentRecord
 
@@ -260,3 +271,126 @@ class CourseCatalogTests(TestCase):
         self.assertEqual(prefix_resp.status_code, 200)
         self.student.student_profile.refresh_from_db()
         self.assertEqual(self.student.student_profile.programme_id, prog.id)
+
+    def test_bsc_cs_catalog_import_dry_run_real_idempotency_codeless_and_conflicts(self):
+        prog = Programme.objects.create(
+            name="BSc Computer Science",
+            code="BSC-CS",
+            department=self.dept,
+        )
+        csv_path = Path(__file__).resolve().parent / "data" / "course_catalog_bsc_cs.csv"
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+
+        self.assertEqual(len(rows), 54)
+        self.assertEqual(derive_level_from_code("CSC 301"), "300")
+        self.assertEqual(derive_level_from_code("MAT 102"), "100")
+
+        dry = import_bsc_cs_rows(rows, dry_run=True)
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual(dry["created_active"], 52)
+        self.assertEqual(dry["created_inactive"], 2)
+        self.assertEqual(len(dry["review_report"]), 2)
+        self.assertEqual(CourseCatalog.objects.count(), 0)
+
+        real = import_bsc_cs_rows(rows, dry_run=False)
+        self.assertEqual(real["created_active"], 52)
+        self.assertEqual(real["created_inactive"], 2)
+        self.assertEqual(real["programme_links_created"], 54)
+        self.assertEqual(CourseCatalog.objects.filter(is_active=True).count(), 52)
+        self.assertEqual(CourseCatalog.objects.filter(is_active=False, approval_status="NEEDS_REVIEW").count(), 2)
+        self.assertEqual(ProgrammeCourse.objects.filter(programme=prog).count(), 54)
+
+        # Idempotent re-run
+        again = import_bsc_cs_rows(rows, dry_run=False)
+        self.assertEqual(again["created_active"], 0)
+        self.assertEqual(again["created_inactive"], 0)
+        self.assertEqual(again["unchanged"], 54)
+
+        # Conflict detection when existing code appears with different data
+        conflict_res = import_bsc_cs_rows(
+            [{"course_code": "MAT 302", "course_title": "Different Title", "level": "300", "semester": "2"}],
+            dry_run=False,
+        )
+        self.assertEqual(len(conflict_res["conflicts"]), 1)
+        self.assertEqual(CourseCatalog.objects.get(course_code="MAT 302").course_title, "Advanced Calculus")
+
+    def test_lecturer_submission_duplicate_block_approval_and_pending_session_blocked(self):
+        # Lecturer submits a new course -> pending
+        self.client.force_authenticate(user=self.lecturer)
+        sub_resp = self.client.post(
+            "/api/academics/catalog/submit/",
+            {
+                "course_code": "csc 309",
+                "course_title": "Cloud Computing",
+                "credits": 3,
+                "level": "300",
+                "semester": 1,
+                "department": str(self.dept.id),
+            },
+            format="json",
+        )
+        self.assertEqual(sub_resp.status_code, 201)
+        self.assertEqual(sub_resp.data["course"]["course_code"], "CSC 309")
+        self.assertEqual(sub_resp.data["course"]["approval_status"], "PENDING")
+        pending_id = sub_resp.data["course"]["id"]
+
+        # Duplicate normalized code is blocked with 409
+        dup_resp = self.client.post(
+            "/api/academics/catalog/submit/",
+            {
+                "course_code": "CSC309",
+                "course_title": "Cloud Computing Duplicate",
+                "credits": 3,
+                "level": "300",
+                "semester": 1,
+                "department": str(self.dept.id),
+            },
+            format="json",
+        )
+        self.assertEqual(dup_resp.status_code, 409)
+
+        # Pending catalog course cannot be used to start a QR attendance session
+        pending_entry = CourseCatalog.objects.get(id=pending_id)
+        offering = Course.objects.create(
+            catalog_entry=pending_entry,
+            code="CSC 309",
+            title="Cloud Computing",
+            level="300",
+            department=self.dept,
+            lecturer=self.lecturer,
+        )
+        sess_resp = self.client.post(
+            "/api/attendance/sessions/",
+            {"course": str(offering.id)},
+            format="json",
+        )
+        self.assertEqual(sess_resp.status_code, 403)
+
+        # Student cannot submit or approve catalog courses
+        self.client.force_authenticate(user=self.student)
+        self.assertEqual(
+            self.client.post(f"/api/academics/catalog/{pending_id}/approve/").status_code, 403
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/academics/catalog/submit/",
+                {"course_code": "CSC 999", "course_title": "Hack", "department": str(self.dept.id)},
+                format="json",
+            ).status_code,
+            403,
+        )
+
+        # Admin approves -> session can now start
+        self.client.force_authenticate(user=self.admin)
+        app_resp = self.client.post(f"/api/academics/catalog/{pending_id}/approve/")
+        self.assertEqual(app_resp.status_code, 200)
+        self.assertEqual(app_resp.data["approval_status"], "APPROVED")
+
+        self.client.force_authenticate(user=self.lecturer)
+        ok_sess = self.client.post(
+            "/api/attendance/sessions/",
+            {"course": str(offering.id)},
+            format="json",
+        )
+        self.assertEqual(ok_sess.status_code, 201)

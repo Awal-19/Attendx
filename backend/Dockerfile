@@ -22,5 +22,5 @@ RUN python manage.py collectstatic --noinput
 
 EXPOSE 7860
 
-CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py import_ucc_structure && daphne -b 0.0.0.0 -p ${PORT:-7860} attendx_core.asgi:application"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py import_ucc_structure && python manage.py import_bsc_cs_catalog && python manage.py inspect_csc301 && daphne -b 0.0.0.0 -p ${PORT:-7860} attendx_core.asgi:application"]
 

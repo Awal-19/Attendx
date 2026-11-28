@@ -210,9 +210,11 @@ class SemesterSerializer(serializers.ModelSerializer):
 
 
 class CourseCatalogSerializer(serializers.ModelSerializer):
-    department_name = serializers.CharField(source="department.name", read_only=True)
-    department_code = serializers.CharField(source="department.code", read_only=True)
+    department_name = serializers.CharField(source="department.name", read_only=True, allow_null=True)
+    department_code = serializers.CharField(source="department.code", read_only=True, allow_null=True)
     programme_name = serializers.CharField(source="programme.name", read_only=True, allow_null=True)
+    submitted_by_name = serializers.CharField(source="submitted_by.full_name", read_only=True, allow_null=True)
+    reviewed_by_name = serializers.CharField(source="reviewed_by.full_name", read_only=True, allow_null=True)
 
     class Meta:
         model = CourseCatalog
@@ -228,16 +230,34 @@ class CourseCatalogSerializer(serializers.ModelSerializer):
             "department_code",
             "programme",
             "programme_name",
+            "approval_status",
+            "submitted_by",
+            "submitted_by_name",
+            "reviewed_by",
+            "reviewed_by_name",
+            "reviewed_at",
+            "rejection_reason",
+            "note",
             "is_active",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "approval_status",
+            "submitted_by",
+            "reviewed_by",
+            "reviewed_at",
+            "created_at",
+            "updated_at",
+        ]
 
 
 class CourseSerializer(serializers.ModelSerializer):
     catalog_entry = serializers.PrimaryKeyRelatedField(
-        queryset=CourseCatalog.objects.filter(is_active=True), required=False, allow_null=True
+        queryset=CourseCatalog.objects.filter(is_active=True, approval_status="APPROVED"),
+        required=False,
+        allow_null=True,
     )
     code = serializers.CharField(required=False, allow_blank=True)
     title = serializers.CharField(required=False, allow_blank=True)
@@ -250,6 +270,7 @@ class CourseSerializer(serializers.ModelSerializer):
     lecturer_name = serializers.SerializerMethodField()
     lecturer_email = serializers.CharField(source="lecturer.email", read_only=True)
     semester_name = serializers.SerializerMethodField()
+    semester_number = serializers.IntegerField(source="semester.number", read_only=True, allow_null=True)
     enrolled_count = serializers.SerializerMethodField()
     sessions_count = serializers.SerializerMethodField()
     active_session_id = serializers.SerializerMethodField()
@@ -276,6 +297,7 @@ class CourseSerializer(serializers.ModelSerializer):
             "lecturer_email",
             "semester",
             "semester_name",
+            "semester_number",
             "venue",
             "schedule_day",
             "schedule_time",

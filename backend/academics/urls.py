@@ -22,7 +22,11 @@ from .catalog_views import (
     CourseCatalogListCreateView,
     CourseCatalogDetailView,
     CourseCatalogUploadCSVView,
-    CourseCatalogRequestView,
+    CourseCatalogCheckDuplicateView,
+    CourseCatalogSubmitView,
+    CourseCatalogApproveView,
+    CourseCatalogRejectView,
+    CourseCatalogMergeView,
 )
 from .structure_views import (
     CollegeListCreateView,
@@ -56,8 +60,12 @@ urlpatterns = [
     path("schedule-requests/", ScheduleChangeRequestListCreateView.as_view(), name="schedule-request-list"),
     path("schedule-requests/<uuid:pk>/", ScheduleChangeRequestDetailView.as_view(), name="schedule-request-detail"),
     path("catalog/", CourseCatalogListCreateView.as_view(), name="course-catalog-list"),
+    path("catalog/check-duplicate/", CourseCatalogCheckDuplicateView.as_view(), name="course-catalog-check-duplicate"),
+    path("catalog/submit/", CourseCatalogSubmitView.as_view(), name="course-catalog-submit"),
     path("catalog/upload/", CourseCatalogUploadCSVView.as_view(), name="course-catalog-upload"),
-    path("catalog/request/", CourseCatalogRequestView.as_view(), name="course-catalog-request"),
+    path("catalog/merge/", CourseCatalogMergeView.as_view(), name="course-catalog-merge"),
+    path("catalog/<uuid:pk>/approve/", CourseCatalogApproveView.as_view(), name="course-catalog-approve"),
+    path("catalog/<uuid:pk>/reject/", CourseCatalogRejectView.as_view(), name="course-catalog-reject"),
     path("catalog/<uuid:pk>/", CourseCatalogDetailView.as_view(), name="course-catalog-detail"),
 ]
 

@@ -10,13 +10,17 @@ const LecturerCourses = () => {
   const lecturerDeptId = user?.lecturer_profile?.department || '';
   const [courses, setCourses] = useState([]);
   const [catalog, setCatalog] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [semesters, setSemesters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogLevelFilter, setCatalogLevelFilter] = useState('');
+  const [catalogSemFilter, setCatalogSemFilter] = useState('');
   const [searchAllDepts, setSearchAllDepts] = useState(false);
   const [selectedCatalog, setSelectedCatalog] = useState(null);
+  const [dupCheck, setDupCheck] = useState(null);
   const { addToast } = useToast();
 
   const [form, setForm] = useState({
@@ -31,26 +35,36 @@ const LecturerCourses = () => {
   const [reqForm, setReqForm] = useState({
     course_code: '',
     course_title: '',
+    credits: 3,
     level: '300',
-    notes: '',
+    semester: 1,
+    department: '',
   });
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [cRes, catRes, semRes] = await Promise.all([
+      const [cRes, catRes, semRes, deptRes] = await Promise.all([
         api.get('/courses/?mine=true'),
         api.get('/academics/catalog/'),
         api.get('/academics/semesters/'),
+        api.get('/academics/departments/'),
       ]);
       setCourses(cRes.data);
       setCatalog(catRes.data);
       setSemesters(semRes.data);
+      setDepartments(deptRes.data);
       const currentSem = semRes.data.find((s) => s.is_current) || semRes.data[0];
       if (currentSem && !form.semester) {
         setForm((prev) => ({
           ...prev,
           semester: currentSem.id,
+        }));
+      }
+      if (!reqForm.department) {
+        setReqForm((prev) => ({
+          ...prev,
+          department: lecturerDeptId || deptRes.data[0]?.id || '',
         }));
       }
     } catch {
@@ -64,15 +78,24 @@ const LecturerCourses = () => {
     loadData();
   }, []);
 
-  const filteredCatalog = catalog.filter((entry) => {
-    if (!searchAllDepts && lecturerDeptId && entry.department !== lecturerDeptId) {
+  const approvedCatalog = catalog.filter((entry) => entry.approval_status === 'APPROVED' && entry.is_active);
+  const mySubmissions = catalog.filter((entry) => entry.approval_status !== 'APPROVED');
+
+  const filteredCatalog = approvedCatalog.filter((entry) => {
+    if (!searchAllDepts && lecturerDeptId && entry.department && entry.department !== lecturerDeptId) {
+      return false;
+    }
+    if (catalogLevelFilter && entry.level !== catalogLevelFilter) {
+      return false;
+    }
+    if (catalogSemFilter && String(entry.semester) !== String(catalogSemFilter)) {
       return false;
     }
     const q = catalogSearch.trim().toLowerCase();
     if (!q) return true;
     return (
-      entry.course_code.toLowerCase().includes(q) ||
-      entry.course_title.toLowerCase().includes(q)
+      (entry.course_code || '').toLowerCase().includes(q) ||
+      (entry.course_title || '').toLowerCase().includes(q)
     );
   });
 
@@ -106,22 +129,45 @@ const LecturerCourses = () => {
     } catch (err) {
       addToast(
         err.response?.data?.catalog_entry?.[0] ||
-          err.response?.data?.detail ||
-          'Could not create course.',
+        err.response?.data?.detail ||
+        'Could not create course.',
         'error'
       );
+    }
+  };
+
+  const handleCheckDuplicate = async (code, title) => {
+    if (!code && !title) {
+      setDupCheck(null);
+      return;
+    }
+    try {
+      const res = await api.get(
+        `/academics/catalog/check-duplicate/?course_code=${encodeURIComponent(code || '')}&course_title=${encodeURIComponent(title || '')}`
+      );
+      setDupCheck(res.data);
+    } catch {
+      // ignore
     }
   };
 
   const handleRequestCourse = async (e) => {
     e.preventDefault();
     try {
-      await api.post('/academics/catalog/request/', reqForm);
-      addToast('Course request sent to administrators.', 'success');
+      const res = await api.post('/academics/catalog/submit/', reqForm);
+      const warnCount = res.data?.warnings?.length || 0;
+      addToast(
+        warnCount > 0
+          ? `Submitted ${res.data.course.course_code} (pending approval) — ${warnCount} similar title warning(s) noted.`
+          : `Submitted ${res.data.course.course_code} for admin approval.`,
+        'success'
+      );
       setRequestModalOpen(false);
-      setReqForm({ course_code: '', course_title: '', level: '300', notes: '' });
+      setDupCheck(null);
+      setReqForm((prev) => ({ ...prev, course_code: '', course_title: '' }));
+      loadData();
     } catch (err) {
-      addToast(err.response?.data?.error || 'Could not submit course request.', 'error');
+      addToast(err.response?.data?.error || 'Could not submit course.', 'error');
     }
   };
 
@@ -146,6 +192,42 @@ const LecturerCourses = () => {
           <span>Create New Course</span>
         </button>
       </div>
+
+      {mySubmissions.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3">
+          <h3 className="text-sm font-extrabold text-slate-900">
+            My Catalog Submissions ({mySubmissions.length})
+          </h3>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {mySubmissions.map((s) => (
+              <div
+                key={s.id}
+                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-blue-700">{s.course_code || 'NO CODE'}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      s.approval_status === 'PENDING'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-rose-100 text-rose-700'
+                    }`}
+                  >
+                    {s.approval_status}
+                  </span>
+                </div>
+                <p className="font-bold text-slate-900">{s.course_title}</p>
+                <p className="text-slate-500">
+                  Level {s.level} • Sem {s.semester} • {s.credits != null ? `${s.credits} Credits` : 'Credits: not set'}
+                </p>
+                {s.rejection_reason && (
+                  <p className="text-rose-700 font-medium">Reason: {s.rejection_reason}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -267,6 +349,29 @@ const LecturerCourses = () => {
                     </button>
                   </div>
                 </div>
+                <div className="grid grid-cols-2 gap-2 mb-2">
+                  <select
+                    value={catalogLevelFilter}
+                    onChange={(e) => setCatalogLevelFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                  >
+                    <option value="">All Levels</option>
+                    {['100', '200', '300', '400', '500', '600'].map((l) => (
+                      <option key={l} value={l}>
+                        Level {l}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={catalogSemFilter}
+                    onChange={(e) => setCatalogSemFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                  >
+                    <option value="">All Semesters</option>
+                    <option value="1">Semester 1</option>
+                    <option value="2">Semester 2</option>
+                  </select>
+                </div>
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                   <input
@@ -311,7 +416,7 @@ const LecturerCourses = () => {
                             <span className="text-slate-800 font-medium">{entry.course_title}</span>
                           </div>
                           <span className="text-[11px] text-slate-500 shrink-0">
-                            L{entry.level} • {entry.credits}cr
+                            L{entry.level} • {entry.credits != null ? `${entry.credits}cr` : 'not set'}
                           </span>
                         </button>
                       ))
@@ -354,7 +459,7 @@ const LecturerCourses = () => {
                       type="text"
                       readOnly
                       disabled
-                      value={`${selectedCatalog.credits} Credits`}
+                      value={selectedCatalog.credits != null ? `${selectedCatalog.credits} Credits` : 'not set'}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-100 text-xs text-slate-700"
                     />
                   </div>
@@ -466,7 +571,7 @@ const LecturerCourses = () => {
           <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-extrabold text-slate-900">
-                Request New Course in Catalog
+                Submit New Course to Catalog
               </h3>
               <button
                 onClick={() => setRequestModalOpen(false)}
@@ -483,13 +588,61 @@ const LecturerCourses = () => {
                     type="text"
                     required
                     value={reqForm.course_code}
-                    onChange={(e) =>
-                      setReqForm({ ...reqForm, course_code: e.target.value.toUpperCase() })
-                    }
-                    placeholder="e.g. CSC 415"
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase();
+                      setReqForm({ ...reqForm, course_code: val });
+                      handleCheckDuplicate(val, reqForm.course_title);
+                    }}
+                    placeholder="e.g. CSC 301"
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Credits</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    required
+                    value={reqForm.credits}
+                    onChange={(e) =>
+                      setReqForm({ ...reqForm, credits: parseInt(e.target.value, 10) || 3 })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Course Title</label>
+                <input
+                  type="text"
+                  required
+                  value={reqForm.course_title}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setReqForm({ ...reqForm, course_title: val });
+                    handleCheckDuplicate(reqForm.course_code, val);
+                  }}
+                  placeholder="Official course title"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              {dupCheck?.code_exists && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-semibold">
+                  Blocked: {dupCheck.normalized_code} already exists ({dupCheck.existing_entry?.course_title}).
+                </div>
+              )}
+              {!dupCheck?.code_exists && dupCheck?.similar_titles?.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  <p className="font-bold">Similar title(s) found in catalog:</p>
+                  {dupCheck.similar_titles.slice(0, 3).map((w) => (
+                    <p key={w.id}>
+                      • {w.course_code || 'NO CODE'}: {w.course_title} ({w.approval_status})
+                    </p>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Level</label>
                   <select
@@ -504,27 +657,34 @@ const LecturerCourses = () => {
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Semester</label>
+                  <select
+                    value={reqForm.semester}
+                    onChange={(e) =>
+                      setReqForm({ ...reqForm, semester: parseInt(e.target.value, 10) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  >
+                    <option value={1}>Semester 1</option>
+                    <option value={2}>Semester 2</option>
+                  </select>
+                </div>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Course Title</label>
-                <input
-                  type="text"
+                <label className="block text-xs font-bold text-slate-700 mb-1">Department</label>
+                <select
+                  value={reqForm.department}
+                  onChange={(e) => setReqForm({ ...reqForm, department: e.target.value })}
                   required
-                  value={reqForm.course_title}
-                  onChange={(e) => setReqForm({ ...reqForm, course_title: e.target.value })}
-                  placeholder="Official course title"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Notes</label>
-                <textarea
-                  rows={2}
-                  value={reqForm.notes}
-                  onChange={(e) => setReqForm({ ...reqForm, notes: e.target.value })}
-                  placeholder="Optional justification or department details..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
+                >
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -536,10 +696,11 @@ const LecturerCourses = () => {
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs cursor-pointer"
+                  disabled={Boolean(dupCheck?.code_exists)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 disabled:opacity-50 text-white font-bold text-xs cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Send Request</span>
+                  <span>Submit for Approval</span>
                 </button>
               </div>
             </form>

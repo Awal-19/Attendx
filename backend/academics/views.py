@@ -277,7 +277,9 @@ class CourseListCreateView(generics.ListCreateAPIView):
             elif user.role == "STUDENT":
                 qs = qs.filter(enrollments__student=user, enrollments__status="ENROLLED")
         elif user.is_authenticated and user.role == "STUDENT":
-            qs = qs.filter(is_active=True)
+            qs = qs.filter(is_active=True).filter(
+                Q(catalog_entry__isnull=True) | Q(catalog_entry__approval_status="APPROVED", catalog_entry__is_active=True)
+            )
             if hasattr(user, "student_profile"):
                 sp = user.student_profile
                 if sp.programme_id:
@@ -315,11 +317,16 @@ class CourseListCreateView(generics.ListCreateAPIView):
             kwargs["lecturer"] = user
 
         if catalog_entry:
+            if not catalog_entry.course_code:
+                raise ValidationError(
+                    {"catalog_entry": "Selected catalog course needs a course code before creating a class."}
+                )
             kwargs["code"] = catalog_entry.course_code
             kwargs["title"] = catalog_entry.course_title
             kwargs["credit_hours"] = catalog_entry.credits
             kwargs["level"] = catalog_entry.level
-            kwargs["department"] = catalog_entry.department
+            if catalog_entry.department:
+                kwargs["department"] = catalog_entry.department
             if catalog_entry.programme_id and not serializer.validated_data.get("programme"):
                 kwargs["programme"] = catalog_entry.programme
         else:

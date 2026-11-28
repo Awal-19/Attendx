@@ -1,0 +1,56 @@
+course_code,course_title,credits,level,semester,department,status,note
+CMS 107,Communicative Skills,,100,1,,ok,Service course (CMS); offering dept not stated
+CSC 101,Introduction to Computing,,100,1,DCSIT,ok,
+CSC 107,Software Suite,,100,1,DCSIT,ok,
+ILT 101,Information Literacy,,100,1,,ok,Service course (ILT); offering dept not stated
+MAT 101,Algebra and Trigonometry,,100,1,,ok,Service course (MAT); offering dept not stated
+PHY 101,General Physics I (Theory),,100,1,,ok,Service course (PHY); offering dept not stated
+PHY 103,General Physics I (Practical),,100,1,,ok,Service course (PHY); offering dept not stated
+,African Studies,,100,1,,NEEDS REVIEW,Course code not shown on the graphic - needs checking
+CMS 108,Communicative Skills,,100,2,,ok,Service course (CMS); offering dept not stated
+CSC 102,Programming Technique,,100,2,DCSIT,ok,
+CSC 110,Computer Hardware,,100,2,DCSIT,ok,
+ITS 101,Information Technology Skills,,100,2,,ok,Service course (ITS); offering dept not stated
+MAT 102,Analytic Geometry and Calculus,,100,2,,ok,Service course (MAT); offering dept not stated
+PHY 102,General Physics II (Theory),,100,2,,ok,Service course (PHY); offering dept not stated
+PHY 104,General Physics II (Practical),,100,2,,ok,Service course (PHY); offering dept not stated
+,Liberal / African Studies,,100,2,,NEEDS REVIEW,Course code not shown on the graphic - needs checking
+CSC 203,Programming and Problem Analysis I,,200,1,DCSIT,ok,
+CSC 211,Computer Architecture,,200,1,DCSIT,ok,
+CSC 213,Database Management I,,200,1,DCSIT,ok,
+MAT 201,Introduction to Abstract Algebra,,200,1,,ok,Service course (MAT); offering dept not stated
+MAT 203,Further Calculus,,200,1,,ok,Service course (MAT); offering dept not stated
+PHY 201,Newtonian Mechanics (Theory),,200,1,,ok,Service course (PHY); offering dept not stated
+PHY 205,Newtonian Mechanics (Practical),,200,1,,ok,Service course (PHY); offering dept not stated
+CSC 212,Algorithms,,200,2,DCSIT,ok,
+CSC 214,Operating Systems,,200,2,DCSIT,ok,
+CSC 216,Database Management II,,200,2,DCSIT,ok,
+MAT 202,Vector Algebra & Differential Equations,,200,2,,ok,Service course (MAT); offering dept not stated
+MAT 204,Introduction to Probability & Statistics,,200,2,,ok,Service course (MAT); offering dept not stated
+PHL 205,Critical Thinking and Practical Reasoning,,200,2,,ok,Service course (PHL); offering dept not stated
+PHY 204,Electronics I,,200,2,,ok,Service course (PHY); offering dept not stated
+PHY 208,Electronics I (Practicals),,200,2,,ok,Service course (PHY); offering dept not stated
+CSC 311,Computer Security,,300,1,DCSIT,ok,
+CSC 315,Discrete Mathematics,,300,1,DCSIT,ok,
+CSC 317,Software Engineering,,300,1,DCSIT,ok,
+CSC 319,Data Structure,,300,1,DCSIT,ok,
+MAT 301,Advanced Calculus,,300,1,,ok,Service course (MAT); offering dept not stated
+MAT 303,Introductory Analysis,,300,1,,ok,Service course (MAT); offering dept not stated
+CSC 302,Programming & Problem Analysis II,,300,2,DCSIT,ok,
+CSC 312,Human Computer Interaction,,300,2,DCSIT,ok,
+CSC 314,Computer Networking I,,300,2,DCSIT,ok,
+CSC 316,Web Technologies,,300,2,DCSIT,ok,
+CSC 399,Research Methods,,300,2,DCSIT,ok,
+ENT 302,Introduction to Entrepreneurship,,300,2,,ok,Service course (ENT); offering dept not stated
+MAT 302,Advanced Calculus,,300,2,,ok,Service course (MAT); offering dept not stated
+CSC 401,Introduction to Compilers,,400,1,DCSIT,ok,
+CSC 405,Advanced Operating Systems,,400,1,DCSIT,ok,
+CSC 411,Introduction to Artificial Intelligence,,400,1,DCSIT,ok,
+CSC 413,Computer Graphics,,400,1,DCSIT,ok,
+CSC 415,Network Computing II,,400,1,DCSIT,ok,
+CSC 402,Numerical Analysis,,400,2,DCSIT,ok,
+CSC 404,Internet Based Applications,,400,2,DCSIT,ok,
+CSC 406,Systems Administration,,400,2,DCSIT,ok,
+CSC 408,Operations Research,,400,2,DCSIT,ok,
+CSC 499,Project Work,,400,2,DCSIT,ok,
+

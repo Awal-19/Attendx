@@ -85,6 +85,7 @@ def import_catalog_rows(rows, dry_run: bool = False) -> dict:
                     existing.level = level
                     existing.semester = semester
                     existing.department = dept
+                    existing.approval_status = "APPROVED"
                     existing.is_active = True
                     existing.save()
                 updated += 1
@@ -97,6 +98,7 @@ def import_catalog_rows(rows, dry_run: bool = False) -> dict:
                         level=level,
                         semester=semester,
                         department=dept,
+                        approval_status="APPROVED",
                         is_active=True,
                     )
                 created += 1
