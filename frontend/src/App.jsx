@@ -115,19 +115,19 @@ const App = () => {
             <Route path="/lecturer/profile" element={withLayout(ProfileSettings, ['LECTURER'])} />
 
             {/* Administrator Portal Routes */}
-            <Route path="/admin/dashboard" element={withLayout(AdminDashboard, ['ADMIN'])} />
-            <Route path="/admin/students" element={withLayout(ManageStudents, ['ADMIN'])} />
-            <Route path="/admin/lecturers" element={withLayout(ManageLecturers, ['ADMIN'])} />
-            <Route path="/admin/courses" element={withLayout(ManageCourses, ['ADMIN'])} />
-            <Route path="/admin/departments" element={withLayout(ManageDepartments, ['ADMIN'])} />
-            <Route path="/admin/programmes" element={withLayout(ManageProgrammes, ['ADMIN'])} />
-            <Route path="/admin/analytics" element={withLayout(AdminAnalytics, ['ADMIN'])} />
-            <Route path="/admin/biometrics" element={withLayout(BiometricManagement, ['ADMIN'])} />
-            <Route path="/admin/announcements" element={withLayout(AdminAnnouncements, ['ADMIN'])} />
-      <Route path="/admin/timetable" element={withLayout(AdminTimetable, ['ADMIN'])} />
-      <Route path="/admin/security" element={withLayout(AdminSecurityCenter, ['ADMIN'])} />
-            <Route path="/admin/notifications" element={withLayout(NotificationsPage, ['ADMIN'])} />
-            <Route path="/admin/settings" element={withLayout(SystemSettings, ['ADMIN'])} />
+            <Route path="/admin/dashboard" element={withLayout(AdminDashboard, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/students" element={withLayout(ManageStudents, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/lecturers" element={withLayout(ManageLecturers, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/courses" element={withLayout(ManageCourses, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/departments" element={withLayout(ManageDepartments, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/programmes" element={withLayout(ManageProgrammes, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/analytics" element={withLayout(AdminAnalytics, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/biometrics" element={withLayout(BiometricManagement, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/announcements" element={withLayout(AdminAnnouncements, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/timetable" element={withLayout(AdminTimetable, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/security" element={withLayout(AdminSecurityCenter, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/notifications" element={withLayout(NotificationsPage, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/settings" element={withLayout(SystemSettings, ['ADMIN', 'DEPT_ADMIN'])} />
 
             {/* Catch-all 404 */}
             <Route path="*" element={<NotFoundPage />} />

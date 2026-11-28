@@ -77,8 +77,24 @@ api.interceptors.response.use(
       } catch (refreshError) {
         clearScopedAuth(scope);
         const path = window.location.pathname || '';
-        const isQrPath = path.startsWith('/a/') || path.startsWith('/scan');
-        if (!isQrPath && !path.startsWith('/login')) {
+        const isPublicAuthPath =
+          path === '/' ||
+          path === '/admin' ||
+          path === '/admin/login' ||
+          path === '/lecturer' ||
+          path === '/lecturer/login' ||
+          path === '/student' ||
+          path === '/student/login' ||
+          path.startsWith('/login') ||
+          path.startsWith('/register') ||
+          path.startsWith('/forgot-password') ||
+          path.startsWith('/lecturer/forgot-password') ||
+          path.startsWith('/admin/forgot-password') ||
+          path.startsWith('/reset-password') ||
+          path.startsWith('/verify-email-change') ||
+          path.startsWith('/a/') ||
+          path.startsWith('/scan');
+        if (!isPublicAuthPath) {
           window.location.href =
             scope === 'lecturer' ? '/lecturer' : scope === 'admin' ? '/admin' : '/login';
         }
