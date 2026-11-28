@@ -95,6 +95,39 @@ class UserSession(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class MessagingDeliveryLog(models.Model):
+    """Audit trail of outbound email & SMS delivery attempts (no secrets or OTP codes)."""
+
+    CHANNEL_CHOICES = (
+        ("EMAIL", "Email"),
+        ("SMS", "SMS"),
+    )
+    STATUS_CHOICES = (
+        ("SENT", "Sent"),
+        ("DELIVERED", "Delivered"),
+        ("FAILED", "Failed"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, db_index=True)
+    provider = models.CharField(max_length=30)
+    masked_destination = models.CharField(max_length=120)
+    purpose = models.CharField(max_length=50, default="GENERAL")
+    provider_message_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="SENT", db_index=True)
+    error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "messaging_delivery_logs"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.channel} via {self.provider} -> {self.masked_destination} [{self.status}]"
+
         indexes = [
             models.Index(fields=["user", "is_active"]),
         ]
@@ -182,6 +215,39 @@ class RegistrationOTP(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class MessagingDeliveryLog(models.Model):
+    """Audit trail of outbound email & SMS delivery attempts (no secrets or OTP codes)."""
+
+    CHANNEL_CHOICES = (
+        ("EMAIL", "Email"),
+        ("SMS", "SMS"),
+    )
+    STATUS_CHOICES = (
+        ("SENT", "Sent"),
+        ("DELIVERED", "Delivered"),
+        ("FAILED", "Failed"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, db_index=True)
+    provider = models.CharField(max_length=30)
+    masked_destination = models.CharField(max_length=120)
+    purpose = models.CharField(max_length=50, default="GENERAL")
+    provider_message_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="SENT", db_index=True)
+    error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "messaging_delivery_logs"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.channel} via {self.provider} -> {self.masked_destination} [{self.status}]"
+
         indexes = [
             models.Index(fields=["index_number", "is_used", "expires_at"]),
         ]
@@ -223,6 +289,39 @@ class PasswordResetToken(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class MessagingDeliveryLog(models.Model):
+    """Audit trail of outbound email & SMS delivery attempts (no secrets or OTP codes)."""
+
+    CHANNEL_CHOICES = (
+        ("EMAIL", "Email"),
+        ("SMS", "SMS"),
+    )
+    STATUS_CHOICES = (
+        ("SENT", "Sent"),
+        ("DELIVERED", "Delivered"),
+        ("FAILED", "Failed"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, db_index=True)
+    provider = models.CharField(max_length=30)
+    masked_destination = models.CharField(max_length=120)
+    purpose = models.CharField(max_length=50, default="GENERAL")
+    provider_message_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="SENT", db_index=True)
+    error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "messaging_delivery_logs"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.channel} via {self.provider} -> {self.masked_destination} [{self.status}]"
+
         indexes = [
             models.Index(fields=["user", "used_at", "expires_at"]),
         ]
@@ -245,4 +344,37 @@ class EmailChangeToken(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class MessagingDeliveryLog(models.Model):
+    """Audit trail of outbound email & SMS delivery attempts (no secrets or OTP codes)."""
+
+    CHANNEL_CHOICES = (
+        ("EMAIL", "Email"),
+        ("SMS", "SMS"),
+    )
+    STATUS_CHOICES = (
+        ("SENT", "Sent"),
+        ("DELIVERED", "Delivered"),
+        ("FAILED", "Failed"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, db_index=True)
+    provider = models.CharField(max_length=30)
+    masked_destination = models.CharField(max_length=120)
+    purpose = models.CharField(max_length=50, default="GENERAL")
+    provider_message_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="SENT", db_index=True)
+    error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "messaging_delivery_logs"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.channel} via {self.provider} -> {self.masked_destination} [{self.status}]"
+
 

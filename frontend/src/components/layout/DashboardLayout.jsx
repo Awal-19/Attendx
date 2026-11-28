@@ -22,6 +22,7 @@ import {
   Calendar,
   ShieldCheck,
   ClipboardList,
+  Mail,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -59,6 +60,7 @@ const NAV_ITEMS = {
     { label: 'Manage Programmes', path: '/admin/programmes', icon: Users },
     { label: 'University Analytics', path: '/admin/analytics', icon: BarChart3 },
     { label: 'Biometric Governance', path: '/admin/biometrics', icon: UserCheck },
+    { label: 'Messaging Health', path: '/admin/messaging-health', icon: Mail },
     { label: 'Security & Backups', path: '/admin/security', icon: ShieldCheck },
     { label: 'Announcements', path: '/admin/announcements', icon: Radio },
     { label: 'Notifications', path: '/admin/notifications', icon: Bell, badge: true },

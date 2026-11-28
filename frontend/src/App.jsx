@@ -51,6 +51,7 @@ import BiometricManagement from './pages/admin/BiometricManagement';
 import AdminAnnouncements from './pages/admin/AdminAnnouncements';
 import AdminTimetable from './pages/admin/AdminTimetable';
 import AdminSecurityCenter from './pages/admin/AdminSecurityCenter';
+import MessagingHealth from './pages/admin/MessagingHealth';
 
 // Shared Pages
 import ProfileSettings from './pages/shared/ProfileSettings';
@@ -126,6 +127,7 @@ const App = () => {
             <Route path="/admin/announcements" element={withLayout(AdminAnnouncements, ['ADMIN', 'DEPT_ADMIN'])} />
             <Route path="/admin/timetable" element={withLayout(AdminTimetable, ['ADMIN', 'DEPT_ADMIN'])} />
             <Route path="/admin/security" element={withLayout(AdminSecurityCenter, ['ADMIN', 'DEPT_ADMIN'])} />
+            <Route path="/admin/messaging-health" element={withLayout(MessagingHealth, ['ADMIN', 'DEPT_ADMIN'])} />
             <Route path="/admin/notifications" element={withLayout(NotificationsPage, ['ADMIN', 'DEPT_ADMIN'])} />
             <Route path="/admin/settings" element={withLayout(SystemSettings, ['ADMIN', 'DEPT_ADMIN'])} />
 

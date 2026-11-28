@@ -88,16 +88,28 @@ class RegisterView(APIView):
             registry_record = UniversityStudentRecord.objects.get(
                 index_number=user.student_profile.index_number
             )
-            otp = issue_and_send_registration_otp(user, registry_record)
+            preferred_channel = (request.data.get("preferred_channel") or "EMAIL").strip().upper()
+            otp, result, destinations = issue_and_send_registration_otp(
+                user, registry_record, channel=preferred_channel
+            )
+            other_channel = "PHONE" if preferred_channel == "EMAIL" else "EMAIL"
+            other_label = "SMS" if other_channel == "PHONE" else "Email"
+            chosen_label = "SMS" if preferred_channel in ("PHONE", "SMS") else "Email"
             return Response(
                 {
                     "requires_otp": True,
+                    "delivery_ok": bool(result.ok and otp),
                     "index_number": user.student_profile.index_number,
-                    "delivery_channel": otp.delivery_channel,
-                    "destination": otp.destination_masked,
+                    "delivery_channel": otp.delivery_channel if otp else preferred_channel,
+                    "destination": otp.destination_masked if otp else "",
+                    "destinations": destinations,
+                    "fallback_channel": other_channel if not result.ok else None,
+                    "cooldown_seconds": 60 if result.ok else 0,
                     "message": (
                         f"A 6-digit verification code was sent to {otp.destination_masked}. "
                         "Enter it within 10 minutes to activate your account."
+                        if result.ok and otp
+                        else f"We couldn't send the code by {chosen_label}. Try {other_label} instead."
                     ),
                 },
                 status=status.HTTP_201_CREATED,

@@ -16,7 +16,12 @@ from rest_framework.views import APIView
 from notifications.models import Notification
 from students.models import StudentProfile, UniversityStudentRecord
 from students.normalization import is_valid_ucc_index_format, normalize_index_number
-from .messaging_service import get_email_provider, get_sms_provider
+from .messaging_service import (
+    DeliveryResult,
+    get_email_provider,
+    get_sms_provider,
+    normalize_ghana_phone_for_sms,
+)
 from .models import RegistrationOTP, SecurityAuditLog, User
 from .security_service import get_client_ip, parse_device_info, record_successful_login
 from .serializers import UserProfileSerializer
@@ -52,13 +57,13 @@ def mask_email(email: str) -> str:
 
 
 def mask_phone(phone: str) -> str:
-    if not phone or len(phone) < 4:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if len(digits) < 4:
         return "***"
-    return f"{'*' * (len(phone) - 4)}{phone[-4:]}"
+    return f"{'*' * (len(digits) - 4)}{digits[-4:]}"
 
 
 def check_index_rate_limit(index_number: str, scope: str, max_attempts: int = 8, window_seconds: int = 600) -> bool:
-    """Returns True if allowed, False if per-index rate limit exceeded."""
     if not index_number:
         return True
     key = f"idx_rl:{scope}:{index_number}"
@@ -82,71 +87,91 @@ def record_sanitized_registration_failure(request, index_number: str, reason: st
     )
 
 
-def issue_and_send_registration_otp(user: User, registry_record: UniversityStudentRecord) -> RegistrationOTP:
-    RegistrationOTP.objects.filter(user=user, is_used=False).update(is_used=True)
-
-    code = f"{secrets.randbelow(1000000):06d}"
+def _resolve_destinations(user: User, registry_record: UniversityStudentRecord) -> tuple[str, str]:
     roster_email = (registry_record.institutional_email or "").strip().lower()
     has_valid_roster_email = bool(
         roster_email and "@" in roster_email and not roster_email.endswith("@pending.ucc.local")
     )
-    sms_phone = (registry_record.phone_number or user.phone_number or "").strip()
-    has_arkesel = bool(os.getenv("ARKESEL_API_KEY", "").strip())
+    target_email = roster_email if has_valid_roster_email else (user.email or "").strip().lower()
+    if target_email.endswith("@pending.ucc.local"):
+        target_email = ""
+    target_phone = (registry_record.phone_number or user.phone_number or "").strip()
+    return target_email, target_phone
 
-    if sms_phone and (has_arkesel or not has_valid_roster_email):
-        channel = "PHONE"
-        dest_masked = mask_phone(sms_phone)
-        try:
-            get_sms_provider().send_sms(
-                sms_phone,
-                f"Your AttendX UCC verification code is {code}. Expires in 10 minutes.",
-            )
-        except Exception as exc:
-            logger.warning("OTP SMS delivery error for %s: %s", mask_index(registry_record.index_number), exc)
-    elif has_valid_roster_email:
-        channel = "EMAIL"
-        dest_masked = mask_email(roster_email)
-        try:
-            get_email_provider().send_html(
-                roster_email,
-                "AttendX UCC – Student Registration Verification Code",
-                (
-                    f"<p>Your AttendX verification code is: "
-                    f"<strong style='font-size:20px;letter-spacing:4px'>{code}</strong></p>"
-                    "<p>This code expires in 10 minutes. Do not share it with anyone.</p>"
+
+def issue_and_send_registration_otp(
+    user: User,
+    registry_record: UniversityStudentRecord,
+    channel: str = "EMAIL",
+) -> tuple[RegistrationOTP | None, DeliveryResult, dict]:
+    chosen = "PHONE" if str(channel or "").upper() in ("PHONE", "SMS") else "EMAIL"
+    target_email, target_phone = _resolve_destinations(user, registry_record)
+    destinations = {
+        "email": mask_email(target_email) if target_email else "",
+        "phone": mask_phone(target_phone) if target_phone else "",
+    }
+
+    code = f"{secrets.randbelow(1000000):06d}"
+
+    if chosen == "PHONE":
+        if not target_phone or not normalize_ghana_phone_for_sms(target_phone):
+            return (
+                None,
+                DeliveryResult(
+                    ok=False,
+                    provider="arkesel",
+                    status="FAILED",
+                    error="No valid Ghana phone number is set for SMS. Enter a Ghana number or use Email.",
                 ),
-                (
-                    f"Your AttendX verification code is: {code}\n\n"
-                    "This code expires in 10 minutes. Do not share it with anyone."
-                ),
+                destinations,
             )
-        except Exception as exc:
-            logger.warning("OTP email delivery error for %s: %s", mask_index(registry_record.index_number), exc)
+        result = get_sms_provider().send_sms_with_result(
+            target_phone,
+            f"Your AttendX UCC verification code is {code}. Expires in 10 minutes.",
+            purpose="REGISTRATION_OTP",
+        )
+        dest_masked = destinations["phone"]
     else:
-        channel = "EMAIL"
-        dest_masked = mask_email(user.email)
-        try:
-            get_email_provider().send_html(
-                user.email,
-                "AttendX UCC – Student Registration Verification Code",
-                (
-                    f"<p>Your AttendX verification code is: "
-                    f"<strong style='font-size:20px;letter-spacing:4px'>{code}</strong></p>"
-                    "<p>This code expires in 10 minutes. Do not share it with anyone.</p>"
+        if not target_email:
+            return (
+                None,
+                DeliveryResult(
+                    ok=False,
+                    provider="resend",
+                    status="FAILED",
+                    error="No email address is set. Enter your @stu.ucc.edu.gh email or use SMS.",
                 ),
-                f"Your AttendX verification code is: {code}\n\nExpires in 10 minutes.",
+                destinations,
             )
-        except Exception as exc:
-            logger.warning("OTP email delivery error for %s: %s", mask_index(registry_record.index_number), exc)
+        result = get_email_provider().send_html_with_result(
+            target_email,
+            "AttendX UCC – Student Registration Verification Code",
+            (
+                f"<p>Your AttendX verification code is: "
+                f"<strong style='font-size:20px;letter-spacing:4px'>{code}</strong></p>"
+                "<p>This code expires in 10 minutes. Do not share it with anyone.</p>"
+            ),
+            (
+                f"Your AttendX verification code is: {code}\n\n"
+                "This code expires in 10 minutes. Do not share it with anyone."
+            ),
+            purpose="REGISTRATION_OTP",
+        )
+        dest_masked = destinations["email"]
 
-    return RegistrationOTP.objects.create(
+    if not result.ok:
+        return None, result, destinations
+
+    RegistrationOTP.objects.filter(user=user, is_used=False).update(is_used=True)
+    otp = RegistrationOTP.objects.create(
         user=user,
         index_number=registry_record.index_number,
         code_hash=make_password(code),
-        delivery_channel=channel,
+        delivery_channel=chosen,
         destination_masked=dest_masked,
         expires_at=timezone.now() + timedelta(minutes=10),
     )
+    return otp, result, destinations
 
 
 class RegisterVerifyOTPView(APIView):
@@ -230,9 +255,19 @@ class RegisterVerifyOTPView(APIView):
             sp = user.student_profile
             sp.verification_status = "VERIFIED"
             sp.verification_source = "REGISTRY_MATCH"
+            sp.verification_channel = otp.delivery_channel
             sp.verified_at = timezone.now()
-            sp.save(update_fields=["verification_status", "verification_source", "verified_at", "updated_at"])
+            sp.save(
+                update_fields=[
+                    "verification_status",
+                    "verification_source",
+                    "verification_channel",
+                    "verified_at",
+                    "updated_at",
+                ]
+            )
             from students.services import auto_enroll_student_courses
+
             auto_enroll_student_courses(
                 user,
                 department=sp.department,
@@ -267,7 +302,7 @@ class RegisterVerifyOTPView(APIView):
 
 
 class RegisterResendOTPView(APIView):
-    """Resend a fresh 6-digit OTP for an unverified student registration."""
+    """Send or resend a 6-digit OTP via Email or Phone (SMS), with 60s cooldown & 5/hour limits."""
 
     permission_classes = [permissions.AllowAny]
     throttle_classes = [OTPVerifyRateThrottle]
@@ -277,23 +312,87 @@ class RegisterResendOTPView(APIView):
         if not is_valid_ucc_index_format(idx):
             return Response({"error": GENERIC_ROSTER_MISMATCH_MSG}, status=status.HTTP_400_BAD_REQUEST)
 
-        if not check_index_rate_limit(idx, "otp_resend", max_attempts=5, window_seconds=600):
+        # 60-second cooldown per account
+        cd_key = f"otp_cd:{idx}"
+        if cache.get(cd_key):
             return Response(
-                {"error": "Too many code requests. Please wait a few minutes."},
+                {"error": "Please wait 60 seconds before requesting another code."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        # Max 5 sends per hour per account and per IP
+        ip = get_client_ip(request)
+        if not check_index_rate_limit(idx, "otp_hr", max_attempts=5, window_seconds=3600):
+            return Response(
+                {"error": "Hourly code limit (5 per hour) reached for this account. Try again later."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        if not check_index_rate_limit(f"ip:{ip}", "otp_hr_ip", max_attempts=5, window_seconds=3600):
+            return Response(
+                {"error": "Hourly code limit (5 per hour) reached for this network. Try again later."},
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
         sp = StudentProfile.objects.filter(index_number=idx).select_related("user").first()
         registry_record = UniversityStudentRecord.objects.filter(index_number=idx, is_active=True).first()
         if not sp or not registry_record or sp.user.is_active:
-            return Response({"error": GENERIC_ROSTER_MISMATCH_MSG}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "No pending registration found for this index number."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        otp = issue_and_send_registration_otp(sp.user, registry_record)
+        user = sp.user
+        # Allow unactivated user to update email/phone if they typed a wrong one
+        new_email = (request.data.get("email") or "").strip().lower()
+        new_phone = (request.data.get("phone_number") or "").strip()
+        if new_email:
+            if not new_email.endswith("@stu.ucc.edu.gh"):
+                return Response(
+                    {"error": "Institutional email must end in @stu.ucc.edu.gh."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if User.objects.filter(email=new_email).exclude(id=user.id).exists():
+                return Response(
+                    {"error": "That email is already linked to another account."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.email = new_email
+            user.save(update_fields=["email", "updated_at"])
+        if new_phone:
+            if not normalize_ghana_phone_for_sms(new_phone):
+                return Response(
+                    {"error": "Provide a valid Ghana phone number (e.g. 0592007270 or +233592007270)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.phone_number = new_phone
+            user.save(update_fields=["phone_number", "updated_at"])
+
+        channel = (request.data.get("channel") or "EMAIL").strip().upper()
+        otp, result, destinations = issue_and_send_registration_otp(user, registry_record, channel=channel)
+        if not result.ok or not otp:
+            other = "EMAIL" if channel in ("PHONE", "SMS") else "PHONE"
+            label = "SMS" if channel in ("PHONE", "SMS") else "Email"
+            other_label = "Email" if other == "EMAIL" else "SMS"
+            return Response(
+                {
+                    "delivery_ok": False,
+                    "delivery_channel": channel,
+                    "fallback_channel": other if destinations.get(other.lower() if other == "EMAIL" else "phone") else None,
+                    "destinations": destinations,
+                    "error": f"We couldn't send the code by {label}. Try {other_label} instead.",
+                    "provider_error": result.error,
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        cache.set(cd_key, True, timeout=60)
         return Response(
             {
-                "message": f"A new 6-digit verification code was sent to {otp.destination_masked}.",
+                "delivery_ok": True,
                 "delivery_channel": otp.delivery_channel,
                 "destination": otp.destination_masked,
-            },
-            status=status.HTTP_200_OK,
+                "destinations": destinations,
+                "cooldown_seconds": 60,
+                "message": f"A 6-digit verification code was sent to {otp.destination_masked}.",
+            }
         )

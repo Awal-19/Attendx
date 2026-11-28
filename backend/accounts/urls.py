@@ -31,6 +31,11 @@ from .phone_views import (
     StudentPhoneChangeConfirmView,
     ReportIncorrectRosterDetailsView,
 )
+from .messaging_views import (
+    MessagingHealthView,
+    MessagingTestSendView,
+    MessagingRefreshStatusView,
+)
 
 urlpatterns = [
     path("register/", RegisterView.as_view(), name="auth-register"),
@@ -62,5 +67,8 @@ urlpatterns = [
     path("sessions/revoke-others/", RevokeAllOtherSessionsView.as_view(), name="auth-sessions-revoke-others"),
     path("sessions/<uuid:pk>/revoke/", RevokeSessionView.as_view(), name="auth-sessions-revoke"),
     path("audit-logs/", AdminSecurityAuditLogView.as_view(), name="auth-security-audit-logs"),
+    path("messaging-health/", MessagingHealthView.as_view(), name="messaging-health"),
+    path("messaging-health/test/", MessagingTestSendView.as_view(), name="messaging-health-test"),
+    path("messaging-health/refresh/<uuid:pk>/", MessagingRefreshStatusView.as_view(), name="messaging-health-refresh"),
 ]
 

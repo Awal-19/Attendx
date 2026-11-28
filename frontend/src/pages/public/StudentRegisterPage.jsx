@@ -39,6 +39,9 @@ const StudentRegisterPage = () => {
   const [otpCode, setOtpCode] = useState('');
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [resendingOtp, setResendingOtp] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [editingDest, setEditingDest] = useState(false);
+  const [destInput, setDestInput] = useState('');
   const [alreadyRegistered, setAlreadyRegistered] = useState(false);
   const [showAccessRequest, setShowAccessRequest] = useState(false);
   const [accessReason, setAccessReason] = useState('');
@@ -55,7 +58,14 @@ const StudentRegisterPage = () => {
     programme_name: '',
     academic_level: '300',
     phone_number: '',
+    preferred_channel: 'EMAIL',
   });
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const t = setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
 
   const loadAcademics = async (forceRefresh = false) => {
     setAcademicsLoading(true);
@@ -132,10 +142,19 @@ const StudentRegisterPage = () => {
       if (result?.requires_otp) {
         setOtpStep({
           index_number: result.index_number,
-          destination: result.destination,
-          delivery_channel: result.delivery_channel,
+          delivery_ok: result.delivery_ok !== false,
+          delivery_channel: result.delivery_channel || 'EMAIL',
+          destination: result.destination || '',
+          destinations: result.destinations || {},
+          fallback_channel: result.fallback_channel || null,
+          error_message: result.delivery_ok === false ? result.message : '',
         });
-        addToast(result.message, 'info', 'Verification Code Sent');
+        setResendCooldown(result.cooldown_seconds || 0);
+        addToast(
+          result.message,
+          result.delivery_ok === false ? 'error' : 'info',
+          result.delivery_ok === false ? 'Delivery Failed' : 'Verification Code Sent'
+        );
         return;
       }
       const isVerified = result?.student_profile?.verification_status === 'VERIFIED';
@@ -180,14 +199,46 @@ const StudentRegisterPage = () => {
     }
   };
 
-  const handleResendOtp = async () => {
+  const handleResendOtp = async (overrideChannel = null, updatedDest = null) => {
     if (!otpStep) return;
+    const targetChannel = overrideChannel || otpStep.delivery_channel || 'EMAIL';
     setResendingOtp(true);
     try {
-      const res = await api.post('/auth/register/resend-otp/', { index_number: otpStep.index_number });
-      addToast(res.data.message, 'info', 'Code Resent');
+      const payload = {
+        index_number: otpStep.index_number,
+        channel: targetChannel,
+      };
+      if (updatedDest) {
+        if (targetChannel === 'PHONE') payload.phone_number = updatedDest;
+        else payload.email = updatedDest;
+      }
+      const res = await api.post('/auth/register/resend-otp/', payload);
+      setOtpStep((prev) => ({
+        ...prev,
+        delivery_ok: true,
+        delivery_channel: res.data.delivery_channel,
+        destination: res.data.destination,
+        destinations: res.data.destinations || prev.destinations,
+        fallback_channel: null,
+        error_message: '',
+      }));
+      setResendCooldown(res.data.cooldown_seconds || 60);
+      setEditingDest(false);
+      setDestInput('');
+      addToast(res.data.message, 'info', 'Code Sent');
     } catch (err) {
-      addToast(err.response?.data?.error || 'Could not resend code right now.', 'error');
+      const data = err.response?.data;
+      if (data?.delivery_ok === false) {
+        setOtpStep((prev) => ({
+          ...prev,
+          delivery_ok: false,
+          delivery_channel: data.delivery_channel || targetChannel,
+          destinations: data.destinations || prev.destinations,
+          fallback_channel: data.fallback_channel || null,
+          error_message: data.error,
+        }));
+      }
+      addToast(data?.error || 'Could not send code right now.', 'error');
     } finally {
       setResendingOtp(false);
     }
@@ -649,6 +700,41 @@ const StudentRegisterPage = () => {
               </div>
             </div>
 
+            {/* Preferred Verification Channel */}
+            <div
+              className="p-3 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-blue-100/95"
+              style={{
+                background: 'rgba(15, 34, 78, 0.42)',
+                border: '1px solid rgba(147, 197, 253, 0.22)',
+              }}
+            >
+              <span className="font-semibold text-white/95">Send my verification code by:</span>
+              <div className="flex items-center gap-4">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="preferred_channel"
+                    value="EMAIL"
+                    checked={(formData.preferred_channel || 'EMAIL') === 'EMAIL'}
+                    onChange={() => setFormData({ ...formData, preferred_channel: 'EMAIL' })}
+                    className="accent-blue-500"
+                  />
+                  <span>Email (Default)</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="preferred_channel"
+                    value="PHONE"
+                    checked={formData.preferred_channel === 'PHONE'}
+                    onChange={() => setFormData({ ...formData, preferred_channel: 'PHONE' })}
+                    className="accent-blue-500"
+                  />
+                  <span>Phone (SMS)</span>
+                </label>
+              </div>
+            </div>
+
             {/* Institutional Verification Notice */}
             <div
               className="p-3 rounded-xl flex items-start gap-2.5 text-[11px] text-blue-100/90"
@@ -704,10 +790,103 @@ const StudentRegisterPage = () => {
             <form onSubmit={handleVerifyOtp} className="relative z-10 mt-6 p-5 rounded-2xl bg-blue-950/60 border border-blue-300/30 space-y-4">
               <div>
                 <h3 className="text-base font-extrabold text-white">Enter 6-Digit Verification Code</h3>
-                <p className="text-xs text-blue-100/85 mt-1">
-                  Sent via {otpStep.delivery_channel} to <span className="font-bold text-white">{otpStep.destination}</span>. Expires in 10 minutes.
-                </p>
+                {otpStep.delivery_ok ? (
+                  <p className="text-xs text-blue-100/85 mt-1">
+                    Sent via <span className="font-bold text-white">{otpStep.delivery_channel === 'PHONE' ? 'Phone (SMS)' : 'Email'}</span> to{' '}
+                    <span className="font-bold text-white">{otpStep.destination}</span>. Expires in 10 minutes.
+                  </p>
+                ) : (
+                  <div className="mt-2 p-3 rounded-xl bg-rose-500/20 border border-rose-400/40 text-xs text-rose-100 space-y-2">
+                    <p className="font-semibold">{otpStep.error_message}</p>
+                    {otpStep.fallback_channel && (
+                      <button
+                        type="button"
+                        disabled={resendingOtp}
+                        onClick={() => handleResendOtp(otpStep.fallback_channel)}
+                        className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold cursor-pointer"
+                      >
+                        Try {otpStep.fallback_channel === 'EMAIL' ? 'Email' : 'Phone (SMS)'} instead
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
+
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2 text-xs text-blue-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-white">Send my code by:</span>
+                  <div className="flex items-center gap-4">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="otpChannel"
+                        checked={otpStep.delivery_channel === 'EMAIL'}
+                        onChange={() => handleResendOtp('EMAIL')}
+                        disabled={resendingOtp || resendCooldown > 0}
+                        className="accent-blue-400"
+                      />
+                      <span>
+                        Email {otpStep.destinations?.email ? `(${otpStep.destinations.email})` : ''}
+                      </span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="otpChannel"
+                        checked={otpStep.delivery_channel === 'PHONE'}
+                        onChange={() => handleResendOtp('PHONE')}
+                        disabled={resendingOtp || resendCooldown > 0}
+                        className="accent-blue-400"
+                      />
+                      <span>
+                        Phone (SMS) {otpStep.destinations?.phone ? `(${otpStep.destinations.phone})` : ''}
+                      </span>
+                    </label>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-blue-200/80">
+                  <span>
+                    {otpStep.delivery_channel === 'PHONE'
+                      ? 'It can take up to a minute.'
+                      : "Didn't get it? Check your spam/junk folder. It can take a minute or two."}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDest((v) => !v);
+                      setDestInput('');
+                    }}
+                    className="underline text-white font-semibold cursor-pointer"
+                  >
+                    Wrong email/number? Change it
+                  </button>
+                </div>
+
+                {editingDest && (
+                  <div className="pt-2 flex flex-col sm:flex-row gap-2">
+                    <input
+                      type={otpStep.delivery_channel === 'PHONE' ? 'tel' : 'email'}
+                      value={destInput}
+                      onChange={(e) => setDestInput(e.target.value)}
+                      placeholder={
+                        otpStep.delivery_channel === 'PHONE'
+                          ? '0592007270 or +233592007270'
+                          : 'student@stu.ucc.edu.gh'
+                      }
+                      className="ucc-reg-input flex-1 px-3 py-2 rounded-lg text-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={resendingOtp || !destInput.trim()}
+                      onClick={() => handleResendOtp(otpStep.delivery_channel, destInput.trim())}
+                      className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                    >
+                      Update &amp; Send
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <input
                 type="text"
                 inputMode="numeric"
@@ -728,11 +907,15 @@ const StudentRegisterPage = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={handleResendOtp}
-                  disabled={resendingOtp}
-                  className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/20 cursor-pointer"
+                  onClick={() => handleResendOtp()}
+                  disabled={resendingOtp || resendCooldown > 0}
+                  className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white text-xs font-bold border border-white/20 cursor-pointer"
                 >
-                  {resendingOtp ? 'Sending...' : 'Resend Code'}
+                  {resendingOtp
+                    ? 'Sending...'
+                    : resendCooldown > 0
+                    ? `Resend Code (${resendCooldown}s)`
+                    : 'Resend Code'}
                 </button>
               </div>
             </form>

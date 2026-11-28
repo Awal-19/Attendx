@@ -168,6 +168,7 @@ class StudentProfile(models.Model):
         choices=VERIFICATION_SOURCE_CHOICES,
         default="SELF_REGISTERED",
     )
+    verification_channel = models.CharField(max_length=15, blank=True, default="")
     verified_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

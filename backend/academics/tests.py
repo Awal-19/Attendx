@@ -543,3 +543,206 @@ class CourseCatalogTests(TestCase):
         self.assertEqual(ok_no_dept.status_code, 201)
         u2 = User.objects.get(email="ssbpcm250203@stu.ucc.edu.gh")
         self.assertIsNone(u2.student_profile.department)
+
+
+class MessagingAndOTPReliabilityTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.dept = Department.objects.create(
+            name="Department of Computer Science and Information Technology",
+            code="CSIT",
+            faculty="School of Physical Sciences",
+        )
+        self.prog = Programme.objects.create(
+            name="BSc Computer Science",
+            code="BSC_CS",
+            award="BSc",
+            department=self.dept,
+            duration_years=4,
+        )
+        self.roster = UniversityStudentRecord.objects.create(
+            index_number="SB/PCM/25/0901",
+            full_name=None,
+            name_verified=False,
+            source="SB/PCM/25 range",
+            listed_in_group2_pdf=True,
+        )
+
+    def test_phone_normalization(self):
+        from accounts.messaging_service import normalize_ghana_phone_for_sms
+
+        self.assertEqual(normalize_ghana_phone_for_sms("0592007270"), "233592007270")
+        self.assertEqual(normalize_ghana_phone_for_sms("+233592007270"), "233592007270")
+        self.assertEqual(normalize_ghana_phone_for_sms("233 59 200 7270"), "233592007270")
+        self.assertEqual(normalize_ghana_phone_for_sms("12345"), "")
+        self.assertEqual(normalize_ghana_phone_for_sms(""), "")
+
+    def test_otp_delivery_success_failure_limits_and_verify(self):
+        from datetime import timedelta
+        import io
+        import urllib.error
+        from unittest.mock import MagicMock, patch
+        from django.utils import timezone
+        from accounts.models import MessagingDeliveryLog, RegistrationOTP
+
+        # 1. Mocked SMS failure (HTTP 403) returns honest failure with EMAIL fallback
+        http_403 = urllib.error.HTTPError(
+            url="https://sms.arkesel.com/api/v2/sms/send",
+            code=403,
+            msg="Forbidden",
+            hdrs=None,
+            fp=io.BytesIO(b'{"message":"Forbidden"}'),
+        )
+        with patch.dict("os.environ", {"ARKESEL_API_KEY": "test-arkesel"}), patch(
+            "accounts.messaging_service.urllib.request.urlopen", side_effect=http_403
+        ):
+            reg_fail = self.client.post(
+                "/api/auth/register/",
+                {
+                    "role": "STUDENT",
+                    "full_name": "Ama Serwaa",
+                    "index_number": "SB/PCM/25/0901",
+                    "email": "ssbpcm250901@stu.ucc.edu.gh",
+                    "phone_number": "0592007270",
+                    "password": "StrongerPassword!2026",
+                    "programme_id": str(self.prog.id),
+                    "preferred_channel": "PHONE",
+                },
+                format="json",
+            )
+        self.assertEqual(reg_fail.status_code, 201)
+        self.assertFalse(reg_fail.data["delivery_ok"])
+        self.assertEqual(reg_fail.data["fallback_channel"], "EMAIL")
+        self.assertIn("couldn't send", reg_fail.data["message"].lower())
+        self.assertEqual(MessagingDeliveryLog.objects.filter(status="FAILED", channel="SMS").count(), 1)
+
+        # 2. Switch channel via resend-otp to EMAIL (cooldown bypassed since previous send failed)
+        user = User.objects.get(email="ssbpcm250901@stu.ucc.edu.gh")
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.read.return_value = b'{"id":"re_msg_123"}'
+        mock_cm = MagicMock()
+        mock_cm.__enter__.return_value = mock_resp
+        mock_cm.__exit__.return_value = False
+        # Clear rate-limit cache for clean resend test
+        from django.core.cache import cache
+        cache.clear()
+        with patch.dict(
+            "os.environ", {"RESEND_API_KEY": "test-resend", "EMAIL_FROM": "AttendX <noreply@attendx.ucc.edu.gh>"}
+        ), patch("accounts.messaging_service.urllib.request.urlopen", return_value=mock_cm):
+            resend_ok = self.client.post(
+                "/api/auth/register/resend-otp/",
+                {
+                    "index_number": "SB/PCM/25/0901",
+                    "channel": "EMAIL",
+                },
+                format="json",
+            )
+        self.assertEqual(resend_ok.status_code, 200)
+        self.assertTrue(resend_ok.data["delivery_ok"])
+        self.assertEqual(resend_ok.data["delivery_channel"], "EMAIL")
+
+        # 3. Immediate second resend hits 60s cooldown (429)
+        cooldown_res = self.client.post(
+            "/api/auth/register/resend-otp/",
+            {"index_number": "SB/PCM/25/0901", "channel": "EMAIL"},
+            format="json",
+        )
+        self.assertEqual(cooldown_res.status_code, 429)
+
+        # 4. Wrong OTP increments attempts; 5 wrong attempts invalidates OTP
+        for _ in range(5):
+            bad_verify = self.client.post(
+                "/api/auth/register/verify-otp/",
+                {"index_number": "SB/PCM/25/0901", "code": "000000"},
+                format="json",
+            )
+        self.assertEqual(bad_verify.status_code, 400)
+        self.assertIn("maximum", bad_verify.data["error"].lower())
+
+        # 5. Issue fresh OTP via resend-otp, capture 6-digit code from Resend payload, verify expiry, success & reuse block
+        import json as _json
+        import re as _re
+        captured_codes = []
+
+        def _capture_urlopen(req, timeout=12):
+            body = _json.loads(req.data.decode("utf-8"))
+            match = _re.search(r"\b(\d{6})\b", body.get("html", "") or body.get("text", ""))
+            if match:
+                captured_codes.append(match.group(1))
+            return mock_cm
+
+        cache.clear()
+        with patch.dict(
+            "os.environ", {"RESEND_API_KEY": "test-resend", "EMAIL_FROM": "AttendX <noreply@attendx.ucc.edu.gh>"}
+        ), patch("accounts.messaging_service.urllib.request.urlopen", side_effect=_capture_urlopen):
+            resend_2 = self.client.post(
+                "/api/auth/register/resend-otp/",
+                {"index_number": "SB/PCM/25/0901", "channel": "EMAIL"},
+                format="json",
+            )
+        self.assertEqual(resend_2.status_code, 200)
+        self.assertEqual(len(captured_codes), 1)
+        otp_code = captured_codes[0]
+
+        # Verify raw OTP is not stored in MessagingDeliveryLog
+        for log in MessagingDeliveryLog.objects.all():
+            self.assertNotIn(otp_code, log.error_message)
+            self.assertNotIn(otp_code, log.masked_destination)
+
+        # Expired OTP is rejected
+        otp_obj = RegistrationOTP.objects.filter(user=user, is_used=False).latest("created_at")
+        otp_obj.expires_at = timezone.now() - timedelta(minutes=1)
+        otp_obj.save(update_fields=["expires_at"])
+        exp_res = self.client.post(
+            "/api/auth/register/verify-otp/",
+            {"index_number": "SB/PCM/25/0901", "code": otp_code},
+            format="json",
+        )
+        self.assertEqual(exp_res.status_code, 400)
+
+        # Restore expiry & unused flag, verify succeeds, sets verification_channel, and blocks reuse
+        otp_obj.expires_at = timezone.now() + timedelta(minutes=10)
+        otp_obj.is_used = False
+        otp_obj.save(update_fields=["expires_at", "is_used"])
+        good_res = self.client.post(
+            "/api/auth/register/verify-otp/",
+            {"index_number": "SB/PCM/25/0901", "code": otp_code},
+            format="json",
+        )
+        self.assertEqual(good_res.status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+        self.assertEqual(user.student_profile.verification_channel, "EMAIL")
+
+        reuse_res = self.client.post(
+            "/api/auth/register/verify-otp/",
+            {"index_number": "SB/PCM/25/0901", "code": otp_code},
+            format="json",
+        )
+        self.assertEqual(reuse_res.status_code, 400)
+
+    def test_admin_messaging_health_permissions(self):
+        admin_user = User.objects.create_user(
+            email="admin_msg@ucc.edu.gh",
+            password="StrongerPassword!2026",
+            role="ADMIN",
+            full_name="Admin User",
+        )
+        student_user = User.objects.create_user(
+            email="student_msg@stu.ucc.edu.gh",
+            password="StrongerPassword!2026",
+            role="STUDENT",
+            full_name="Student User",
+        )
+        self.client.force_authenticate(user=student_user)
+        forbidden = self.client.get("/api/auth/messaging-health/")
+        self.assertEqual(forbidden.status_code, 403)
+
+        self.client.force_authenticate(user=admin_user)
+        allowed = self.client.get("/api/auth/messaging-health/")
+        self.assertEqual(allowed.status_code, 200)
+        self.assertIn("email_provider", allowed.data)
+        self.assertIn("sms_provider", allowed.data)
+        self.assertIn("logs", allowed.data)
+
