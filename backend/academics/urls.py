@@ -24,12 +24,26 @@ from .catalog_views import (
     CourseCatalogUploadCSVView,
     CourseCatalogRequestView,
 )
+from .structure_views import (
+    CollegeListCreateView,
+    CollegeDetailView,
+    SchoolFacultyListCreateView,
+    SchoolFacultyDetailView,
+    ProgrammeCourseListCreateView,
+    ProgrammeCourseDetailView,
+)
 
 urlpatterns = [
+    path("colleges/", CollegeListCreateView.as_view(), name="college-list"),
+    path("colleges/<uuid:pk>/", CollegeDetailView.as_view(), name="college-detail"),
+    path("schools/", SchoolFacultyListCreateView.as_view(), name="school-list"),
+    path("schools/<uuid:pk>/", SchoolFacultyDetailView.as_view(), name="school-detail"),
     path("departments/", DepartmentListCreateView.as_view(), name="department-list"),
     path("departments/<uuid:pk>/", DepartmentDetailView.as_view(), name="department-detail"),
     path("programmes/", ProgrammeListCreateView.as_view(), name="programme-list"),
     path("programmes/<uuid:pk>/", ProgrammeDetailView.as_view(), name="programme-detail"),
+    path("programme-courses/", ProgrammeCourseListCreateView.as_view(), name="programme-course-list"),
+    path("programme-courses/<uuid:pk>/", ProgrammeCourseDetailView.as_view(), name="programme-course-detail"),
     path("academic-years/", AcademicYearListCreateView.as_view(), name="academic-year-list"),
     path("academic-years/<uuid:pk>/", AcademicYearDetailView.as_view(), name="academic-year-detail"),
     path("semesters/", SemesterListCreateView.as_view(), name="semester-list"),

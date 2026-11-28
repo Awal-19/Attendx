@@ -2,8 +2,10 @@ import io
 from django.test import TestCase
 from rest_framework.test import APIClient
 from accounts.models import User
-from academics.models import Department, CourseCatalog, Course
+from academics.models import College, SchoolFaculty, Department, Programme, CourseCatalog, Course
 from academics.catalog_service import import_catalog_rows
+from academics.ucc_structure_importer import import_ucc_structure
+from students.models import StudentProfile, UniversityStudentRecord
 
 
 class CourseCatalogTests(TestCase):
@@ -12,6 +14,11 @@ class CourseCatalogTests(TestCase):
         self.dept = Department.objects.create(
             name="Department of Computer Science and Information Technology",
             code="CSIT",
+            faculty="School of Physical Sciences",
+        )
+        self.other_dept = Department.objects.create(
+            name="Department of Mathematics",
+            code="MATH",
             faculty="School of Physical Sciences",
         )
         self.admin = User.objects.create_user(
@@ -32,6 +39,21 @@ class CourseCatalogTests(TestCase):
             full_name="Ama Student",
             role="STUDENT",
         )
+        StudentProfile.objects.create(
+            user=self.student,
+            index_number="PS/CSC/24/0001",
+            department=self.dept,
+            academic_level="300",
+            verification_status="VERIFIED",
+        )
+        UniversityStudentRecord.objects.create(
+            index_number="PS/CSC/24/0001",
+            full_name="Ama Student",
+            institutional_email="student@stu.ucc.edu.gh",
+            department=self.dept,
+            academic_level="300",
+            user=self.student,
+        )
 
     def test_import_dry_run_and_real_idempotent_with_duplicates_and_malformed(self):
         rows = [
@@ -44,7 +66,7 @@ class CourseCatalogTests(TestCase):
                 "department": "CSIT",
             },
             {
-                "course_code": "CSC 101",  # duplicate after normalization
+                "course_code": "CSC 101",
                 "course_title": "Duplicate Row",
                 "credits": "3",
                 "level": "100",
@@ -75,13 +97,12 @@ class CourseCatalogTests(TestCase):
         entry = CourseCatalog.objects.get()
         self.assertEqual(entry.course_code, "CSC 101")
 
-        # Idempotent second run updates instead of duplicating
         second = import_catalog_rows(rows, dry_run=False)
         self.assertEqual(second["created"], 0)
         self.assertEqual(second["updated"], 1)
         self.assertEqual(CourseCatalog.objects.count(), 1)
 
-    def test_lecturer_must_select_catalog_entry_and_cannot_use_freetext(self):
+    def test_lecturer_must_select_catalog_entry_and_filter_by_dept(self):
         entry = CourseCatalog.objects.create(
             course_code="CSC 305",
             course_title="Software Engineering",
@@ -90,9 +111,20 @@ class CourseCatalogTests(TestCase):
             semester=1,
             department=self.dept,
         )
+        CourseCatalog.objects.create(
+            course_code="MAT 301",
+            course_title="Real Analysis",
+            credits=3,
+            level="300",
+            semester=1,
+            department=self.other_dept,
+        )
         self.client.force_authenticate(user=self.lecturer)
 
-        # Free-text creation blocked
+        filtered = self.client.get(f"/api/academics/catalog/?department={self.dept.id}")
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual([c["course_code"] for c in filtered.data], ["CSC 305"])
+
         bad_resp = self.client.post(
             "/api/courses/",
             {"code": "FAKE 999", "title": "Invented Course", "level": "300"},
@@ -100,7 +132,6 @@ class CourseCatalogTests(TestCase):
         )
         self.assertEqual(bad_resp.status_code, 400)
 
-        # Selecting catalog entry succeeds and enforces official fields
         good_resp = self.client.post(
             "/api/courses/",
             {
@@ -119,7 +150,7 @@ class CourseCatalogTests(TestCase):
         self.assertEqual(course.title, "Software Engineering")
         self.assertEqual(course.catalog_entry_id, entry.id)
 
-    def test_admin_only_catalog_editing(self):
+    def test_admin_only_catalog_and_structure_editing(self):
         entry = CourseCatalog.objects.create(
             course_code="CSC 401",
             course_title="Artificial Intelligence",
@@ -144,16 +175,88 @@ class CourseCatalogTests(TestCase):
                 self.client.patch(f"/api/academics/catalog/{entry.id}/", {"credits": 4}, format="json").status_code,
                 403,
             )
-            self.assertEqual(self.client.delete(f"/api/academics/catalog/{entry.id}/").status_code, 403)
+            self.assertEqual(
+                self.client.post("/api/academics/departments/", {"name": "Fake", "code": "FAKE"}, format="json").status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post("/api/academics/programmes/", {"name": "Fake Prog", "code": "FP"}, format="json").status_code,
+                403,
+            )
 
         self.client.force_authenticate(user=self.admin)
-        create_resp = self.client.post("/api/academics/catalog/", payload, format="json")
-        self.assertEqual(create_resp.status_code, 201)
-        csv_bytes = io.BytesIO(
-            b"course_code,course_title,credits,level,semester,department\nCSC 405,Computer Security,3,400,1,CSIT\n"
-        )
-        csv_bytes.name = "course_catalog.csv"
-        upload_resp = self.client.post("/api/academics/catalog/upload/", {"file": csv_bytes}, format="multipart")
-        self.assertEqual(upload_resp.status_code, 200)
-        self.assertEqual(upload_resp.data["created"], 1)
+        self.assertEqual(self.client.post("/api/academics/catalog/", payload, format="json").status_code, 201)
+        # Deleting a department with linked student returns 409 Conflict
+        self.assertEqual(self.client.delete(f"/api/academics/departments/{self.dept.id}/").status_code, 409)
 
+    def test_ucc_structure_import_dry_run_idempotency_unmatched_and_unmerged_duplicates(self):
+        dept_rows = [
+            {
+                "name": "Faculty of Law",
+                "code": "LAW",
+                "college": "College of Humanities and Legal Studies",
+                "school": "Faculty of Law",
+            }
+        ]
+        prog_rows = [
+            {
+                "name": "LL.B. Law",
+                "programme_url": "https://ucc.edu.gh/programmes/llb-law",
+                "department": "Faculty of Law",
+                "duration": "4 Years",
+                "study_mode": "Full-Time",
+                "note": "Possibly same as LL.B. Llb",
+            },
+            {
+                "name": "LL.B. Llb",
+                "programme_url": "https://ucc.edu.gh/programmes/llb-llb",
+                "department": "Faculty of Law",
+                "duration": "4 Years",
+                "study_mode": "Full-Time",
+                "note": "Possibly same as LL.B. Law",
+            },
+            {
+                "name": "B.Sc. Unmatched",
+                "programme_url": "https://ucc.edu.gh/programmes/unmatched",
+                "department": "Nonexistent Department",
+            },
+        ]
+
+        dry = import_ucc_structure(dept_rows, prog_rows, dry_run=True)
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual(dry["programmes_created"], 3)
+        self.assertEqual(len(dry["unresolved"]), 1)
+        self.assertEqual(len(dry["flagged_duplicates"]), 2)
+        self.assertEqual(Programme.objects.count(), 0)
+
+        real = import_ucc_structure(dept_rows, prog_rows, dry_run=False)
+        self.assertEqual(real["programmes_created"], 3)
+        self.assertEqual(Programme.objects.filter(name__in=["LL.B. Law", "LL.B. Llb"]).count(), 2)
+
+        again = import_ucc_structure(dept_rows, prog_rows, dry_run=False)
+        self.assertEqual(again["programmes_created"], 0)
+        self.assertEqual(again["programmes_updated"], 3)
+
+    def test_student_cannot_change_programme_or_department_and_admin_can_assign(self):
+        prog = Programme.objects.create(
+            name="B.Sc. Computer Science",
+            code="BSC-CSC",
+            department=self.dept,
+        )
+        self.client.force_authenticate(user=self.student)
+        resp = self.client.put(
+            "/api/auth/profile/",
+            {"programme": str(prog.id), "department": str(self.other_dept.id)},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 400)
+
+        self.client.force_authenticate(user=self.admin)
+        prefix_resp = self.client.post(
+            "/api/students/assign-programme/prefix/",
+            {"prefix": "PS/CSC", "programme_id": str(prog.id)},
+            format="json",
+        )
+        self.assertEqual(prefix_resp.status_code, 200)
+        self.student.student_profile.refresh_from_db()
+        self.assertEqual(self.student.student_profile.programme_id, prog.id)

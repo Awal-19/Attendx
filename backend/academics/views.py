@@ -29,7 +29,6 @@ def _assert_dept_scope(user, department_id):
 
 
 class DepartmentListCreateView(generics.ListCreateAPIView):
-    queryset = Department.objects.all()
     serializer_class = DepartmentSerializer
     pagination_class = None
 
@@ -38,9 +37,41 @@ class DepartmentListCreateView(generics.ListCreateAPIView):
             return [permissions.AllowAny()]
         return [IsAdminUserRole()]
 
+    def get_queryset(self):
+        qs = Department.objects.select_related("college", "school_faculty").all()
+        user = self.request.user
+        include_inactive = (
+            self.request.query_params.get("include_inactive", "").lower() in ("true", "1")
+            and getattr(user, "is_authenticated", False)
+            and getattr(user, "role", "") in ("ADMIN", "DEPT_ADMIN")
+        )
+        if not include_inactive:
+            qs = qs.filter(is_active=True)
+        college_id = (self.request.query_params.get("college") or "").strip()
+        if college_id:
+            qs = qs.filter(college_id=college_id)
+        school_id = (self.request.query_params.get("school_faculty") or "").strip()
+        if school_id:
+            qs = qs.filter(school_faculty_id=school_id)
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(Q(name__icontains=search) | Q(code__icontains=search))
+        return qs
+
+    def perform_create(self, serializer):
+        dept = serializer.save()
+        record_security_audit(
+            action="ACADEMIC_STRUCTURE_MODIFIED",
+            description=f"Created department {dept.code} ({dept.name}).",
+            actor=self.request.user,
+            affected_model="Department",
+            affected_id=dept.id,
+            request=self.request,
+        )
+
 
 class DepartmentDetailView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = Department.objects.all()
+    queryset = Department.objects.select_related("college", "school_faculty").all()
     serializer_class = DepartmentSerializer
 
     def get_permissions(self):
@@ -52,7 +83,46 @@ class DepartmentDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         _assert_dept_scope(self.request.user, serializer.instance.id)
-        serializer.save()
+        dept = serializer.save()
+        record_security_audit(
+            action="ACADEMIC_STRUCTURE_MODIFIED",
+            description=f"Updated department {dept.code} ({dept.name}, active={dept.is_active}).",
+            actor=self.request.user,
+            affected_model="Department",
+            affected_id=dept.id,
+            request=self.request,
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        _assert_dept_scope(request.user, instance.id)
+        if (
+            instance.programmes.exists()
+            or instance.students.exists()
+            or instance.lecturers.exists()
+            or instance.courses.exists()
+        ):
+            return Response(
+                {
+                    "error": (
+                        f"Cannot delete department '{instance.name}' because it has linked "
+                        "programmes, students, lecturers, or courses. Deactivate it instead."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        did = instance.id
+        dname = instance.name
+        instance.delete()
+        record_security_audit(
+            action="ACADEMIC_STRUCTURE_MODIFIED",
+            description=f"Deleted department {dname}.",
+            actor=request.user,
+            affected_model="Department",
+            affected_id=did,
+            request=request,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ProgrammeListCreateView(generics.ListCreateAPIView):
@@ -60,10 +130,28 @@ class ProgrammeListCreateView(generics.ListCreateAPIView):
     pagination_class = None
 
     def get_queryset(self):
-        qs = Programme.objects.select_related("department").all()
+        qs = Programme.objects.select_related("department", "department__college").all()
+        user = self.request.user
+        include_inactive = (
+            self.request.query_params.get("include_inactive", "").lower() in ("true", "1")
+            and getattr(user, "is_authenticated", False)
+            and getattr(user, "role", "") in ("ADMIN", "DEPT_ADMIN")
+        )
+        if not include_inactive:
+            qs = qs.filter(active=True)
         dept_id = self.request.query_params.get("department")
         if dept_id:
             qs = qs.filter(department_id=dept_id)
+        college_id = (self.request.query_params.get("college") or "").strip()
+        if college_id:
+            qs = qs.filter(department__college_id=college_id)
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(title__icontains=search)
+            )
         return qs
 
     def get_permissions(self):
@@ -75,11 +163,19 @@ class ProgrammeListCreateView(generics.ListCreateAPIView):
         dept = serializer.validated_data.get("department")
         if dept:
             _assert_dept_scope(self.request.user, dept.id)
-        serializer.save()
+        prog = serializer.save()
+        record_security_audit(
+            action="ACADEMIC_STRUCTURE_MODIFIED",
+            description=f"Created programme {prog.code} ({prog.name}).",
+            actor=self.request.user,
+            affected_model="Programme",
+            affected_id=prog.id,
+            request=self.request,
+        )
 
 
 class ProgrammeDetailView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = Programme.objects.select_related("department").all()
+    queryset = Programme.objects.select_related("department", "department__college").all()
     serializer_class = ProgrammeSerializer
 
     def get_permissions(self):
@@ -89,11 +185,41 @@ class ProgrammeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         _assert_dept_scope(self.request.user, serializer.instance.department_id)
-        serializer.save()
+        prog = serializer.save()
+        record_security_audit(
+            action="ACADEMIC_STRUCTURE_MODIFIED",
+            description=f"Updated programme {prog.code} ({prog.name}, active={prog.active}).",
+            actor=self.request.user,
+            affected_model="Programme",
+            affected_id=prog.id,
+            request=self.request,
+        )
 
-    def perform_destroy(self, instance):
-        _assert_dept_scope(self.request.user, instance.department_id)
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        _assert_dept_scope(request.user, instance.department_id)
+        if instance.students.exists() or instance.courses.exists() or instance.programme_courses.exists():
+            return Response(
+                {
+                    "error": (
+                        f"Cannot delete programme '{instance.name}' because it has linked "
+                        "students or courses. Deactivate it instead."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        pid = instance.id
+        pname = instance.name
         instance.delete()
+        record_security_audit(
+            action="ACADEMIC_STRUCTURE_MODIFIED",
+            description=f"Deleted programme {pname}.",
+            actor=request.user,
+            affected_model="Programme",
+            affected_id=pid,
+            request=request,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AcademicYearListCreateView(generics.ListCreateAPIView):

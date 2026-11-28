@@ -16,6 +16,10 @@ from academics.models import Department, Programme, CourseEnrollment
 
 
 class StudentProfileInlineSerializer(serializers.ModelSerializer):
+    college_name = serializers.CharField(source="department.college.name", read_only=True, allow_null=True)
+    school_faculty_name = serializers.CharField(
+        source="department.school_faculty.name", read_only=True, allow_null=True
+    )
     department_name = serializers.CharField(source="department.name", read_only=True)
     department_code = serializers.CharField(source="department.code", read_only=True)
     programme_name = serializers.CharField(source="programme.name", read_only=True)
@@ -26,6 +30,8 @@ class StudentProfileInlineSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "index_number",
+            "college_name",
+            "school_faculty_name",
             "department",
             "department_name",
             "department_code",

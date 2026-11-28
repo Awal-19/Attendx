@@ -14,12 +14,72 @@ def normalize_course_code(raw: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+class College(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=200, unique=True)
+    code = models.CharField(max_length=30, unique=True, null=True, blank=True, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "colleges"
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.code})" if self.code else self.name
+
+
+class SchoolFaculty(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=200)
+    code = models.CharField(max_length=30, null=True, blank=True, db_index=True)
+    college = models.ForeignKey(
+        College,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="schools_faculties",
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "schools_faculties"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["college", "name"], name="unique_school_per_college"
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+
 class Department(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=180, unique=True)
     code = models.CharField(max_length=25, unique=True, db_index=True)
+    college = models.ForeignKey(
+        College,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="departments",
+    )
+    school_faculty = models.ForeignKey(
+        SchoolFaculty,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="departments",
+    )
     faculty = models.CharField(max_length=180, default="School of Physical Sciences")
     university = models.CharField(max_length=180, default="University of Cape Coast (UCC)")
+    url = models.URLField(max_length=500, blank=True, default="")
+    is_active = models.BooleanField(default=True, db_index=True)
     description = models.TextField(blank=True, default="")
     head_of_department = models.CharField(max_length=150, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -36,11 +96,24 @@ class Programme(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=200, unique=True)
     code = models.CharField(max_length=30, unique=True, db_index=True)
+    award = models.CharField(max_length=120, blank=True, default="")
+    award_code = models.CharField(max_length=40, blank=True, default="")
+    title = models.CharField(max_length=220, blank=True, default="")
+    qualification_level = models.CharField(max_length=60, blank=True, default="Undergraduate")
     department = models.ForeignKey(
-        Department, on_delete=models.CASCADE, related_name="programmes"
+        Department,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="programmes",
     )
+    duration = models.CharField(max_length=60, blank=True, default="")
     duration_years = models.PositiveSmallIntegerField(default=4)
+    study_mode = models.CharField(max_length=60, blank=True, default="")
     degree_type = models.CharField(max_length=60, default="B.Sc.")
+    url = models.URLField(max_length=500, unique=True, null=True, blank=True)
+    active = models.BooleanField(default=True, db_index=True)
+    note = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -154,6 +227,43 @@ class CourseCatalog(models.Model):
 
     def __str__(self):
         return f"{self.course_code} - {self.course_title}"
+
+
+class ProgrammeCourse(models.Model):
+    LEVEL_CHOICES = (
+        ("100", "Level 100"),
+        ("200", "Level 200"),
+        ("300", "Level 300"),
+        ("400", "Level 400"),
+    )
+    SEMESTER_CHOICES = (
+        (1, "Semester 1"),
+        (2, "Semester 2"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    programme = models.ForeignKey(
+        Programme, on_delete=models.CASCADE, related_name="programme_courses"
+    )
+    course = models.ForeignKey(
+        CourseCatalog, on_delete=models.CASCADE, related_name="programme_links"
+    )
+    level = models.CharField(max_length=10, choices=LEVEL_CHOICES, default="100")
+    semester = models.PositiveSmallIntegerField(choices=SEMESTER_CHOICES, default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "programme_courses"
+        ordering = ["level", "semester", "course__course_code"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["programme", "course", "level", "semester"],
+                name="unique_programme_course_level_sem",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.programme.code} -> {self.course.course_code} (L{self.level} S{self.semester})"
 
 
 class Course(models.Model):

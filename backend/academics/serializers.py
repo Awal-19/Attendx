@@ -1,9 +1,90 @@
 from rest_framework import serializers
-from .models import Department, Programme, AcademicYear, Semester, CourseCatalog, Course, CourseEnrollment
+from .models import (
+    College,
+    SchoolFaculty,
+    Department,
+    Programme,
+    ProgrammeCourse,
+    AcademicYear,
+    Semester,
+    CourseCatalog,
+    Course,
+    CourseEnrollment,
+)
 from accounts.models import User
 
 
+class CollegeSerializer(serializers.ModelSerializer):
+    school_count = serializers.SerializerMethodField()
+    department_count = serializers.SerializerMethodField()
+    programme_count = serializers.SerializerMethodField()
+    student_count = serializers.SerializerMethodField()
+    lecturer_count = serializers.SerializerMethodField()
+    course_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = College
+        fields = [
+            "id",
+            "name",
+            "code",
+            "is_active",
+            "school_count",
+            "department_count",
+            "programme_count",
+            "student_count",
+            "lecturer_count",
+            "course_count",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_school_count(self, obj):
+        return obj.schools_faculties.count()
+
+    def get_department_count(self, obj):
+        return obj.departments.count()
+
+    def get_programme_count(self, obj):
+        return Programme.objects.filter(department__college=obj).count()
+
+    def get_student_count(self, obj):
+        from students.models import StudentProfile
+        return StudentProfile.objects.filter(department__college=obj).count()
+
+    def get_lecturer_count(self, obj):
+        from lecturers.models import LecturerProfile
+        return LecturerProfile.objects.filter(department__college=obj).count()
+
+    def get_course_count(self, obj):
+        return Course.objects.filter(department__college=obj).count()
+
+
+class SchoolFacultySerializer(serializers.ModelSerializer):
+    college_name = serializers.CharField(source="college.name", read_only=True, allow_null=True)
+    department_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SchoolFaculty
+        fields = [
+            "id",
+            "name",
+            "code",
+            "college",
+            "college_name",
+            "is_active",
+            "department_count",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_department_count(self, obj):
+        return obj.departments.count()
+
+
 class DepartmentSerializer(serializers.ModelSerializer):
+    college_name = serializers.CharField(source="college.name", read_only=True, allow_null=True)
+    school_faculty_name = serializers.CharField(source="school_faculty.name", read_only=True, allow_null=True)
     programme_count = serializers.SerializerMethodField()
     course_count = serializers.SerializerMethodField()
     student_count = serializers.SerializerMethodField()
@@ -15,8 +96,14 @@ class DepartmentSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "code",
+            "college",
+            "college_name",
+            "school_faculty",
+            "school_faculty_name",
             "faculty",
             "university",
+            "url",
+            "is_active",
             "description",
             "head_of_department",
             "programme_count",
@@ -40,9 +127,11 @@ class DepartmentSerializer(serializers.ModelSerializer):
 
 
 class ProgrammeSerializer(serializers.ModelSerializer):
-    department_name = serializers.CharField(source="department.name", read_only=True)
-    department_code = serializers.CharField(source="department.code", read_only=True)
+    department_name = serializers.CharField(source="department.name", read_only=True, allow_null=True)
+    department_code = serializers.CharField(source="department.code", read_only=True, allow_null=True)
+    college_name = serializers.CharField(source="department.college.name", read_only=True, allow_null=True)
     student_count = serializers.SerializerMethodField()
+    course_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Programme
@@ -50,17 +139,51 @@ class ProgrammeSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "code",
+            "award",
+            "award_code",
+            "title",
+            "qualification_level",
             "department",
             "department_name",
             "department_code",
+            "college_name",
+            "duration",
             "duration_years",
+            "study_mode",
             "degree_type",
+            "url",
+            "active",
+            "note",
             "student_count",
+            "course_count",
             "created_at",
         ]
 
     def get_student_count(self, obj):
         return obj.students.count()
+
+    def get_course_count(self, obj):
+        return obj.programme_courses.count() + obj.courses.count()
+
+
+class ProgrammeCourseSerializer(serializers.ModelSerializer):
+    programme_name = serializers.CharField(source="programme.name", read_only=True)
+    course_code = serializers.CharField(source="course.course_code", read_only=True)
+    course_title = serializers.CharField(source="course.course_title", read_only=True)
+
+    class Meta:
+        model = ProgrammeCourse
+        fields = [
+            "id",
+            "programme",
+            "programme_name",
+            "course",
+            "course_code",
+            "course_title",
+            "level",
+            "semester",
+            "created_at",
+        ]
 
 
 class AcademicYearSerializer(serializers.ModelSerializer):

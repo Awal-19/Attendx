@@ -19,3 +19,5 @@ mobile/dist-ios/
 .railway/
 .vercel/
 
+
+seeds/.ucc_page_cache.json

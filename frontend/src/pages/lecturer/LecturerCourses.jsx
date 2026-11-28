@@ -3,8 +3,11 @@ import { Link } from 'react-router-dom';
 import { BookOpen, Plus, Users, QrCode, MapPin, Clock, X, Search, Send } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 
 const LecturerCourses = () => {
+  const { user } = useAuth();
+  const lecturerDeptId = user?.lecturer_profile?.department || '';
   const [courses, setCourses] = useState([]);
   const [catalog, setCatalog] = useState([]);
   const [semesters, setSemesters] = useState([]);
@@ -12,6 +15,7 @@ const LecturerCourses = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState('');
+  const [searchAllDepts, setSearchAllDepts] = useState(false);
   const [selectedCatalog, setSelectedCatalog] = useState(null);
   const { addToast } = useToast();
 
@@ -61,6 +65,9 @@ const LecturerCourses = () => {
   }, []);
 
   const filteredCatalog = catalog.filter((entry) => {
+    if (!searchAllDepts && lecturerDeptId && entry.department !== lecturerDeptId) {
+      return false;
+    }
     const q = catalogSearch.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -239,13 +246,26 @@ const LecturerCourses = () => {
                   <label className="block text-xs font-bold text-slate-700">
                     Search Official Course Catalog
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setRequestModalOpen(true)}
-                    className="text-[11px] font-bold text-blue-600 hover:text-blue-700 underline cursor-pointer"
-                  >
-                    Request a new course
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {lecturerDeptId && (
+                      <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={searchAllDepts}
+                          onChange={(e) => setSearchAllDepts(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        <span>Search other departments</span>
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setRequestModalOpen(true)}
+                      className="text-[11px] font-bold text-blue-600 hover:text-blue-700 underline cursor-pointer"
+                    >
+                      Request a new course
+                    </button>
+                  </div>
                 </div>
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />

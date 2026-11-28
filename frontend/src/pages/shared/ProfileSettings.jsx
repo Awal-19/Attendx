@@ -209,6 +209,8 @@ const ProfileSettings = () => {
               { label: 'Full Name', value: user?.full_name || '—' },
               { label: 'Index Number', value: sp.index_number || '—', mono: true },
               { label: 'University', value: user?.institution || 'University of Cape Coast' },
+              { label: 'College', value: sp.college_name || '—' },
+              { label: 'Department', value: sp.department_name || '—' },
               { label: 'Programme', value: sp.programme_name || '—' },
               { label: 'Level', value: sp.academic_level ? `Level ${sp.academic_level}` : '—' },
               { label: 'Email', value: user?.email || '—', mono: true },
