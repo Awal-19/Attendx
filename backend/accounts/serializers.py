@@ -2,6 +2,8 @@ from rest_framework import serializers
 from django.db import transaction
 from django.contrib.auth import authenticate
 from django.contrib.auth.hashers import check_password, make_password
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from .models import User
 from students.models import StudentProfile
@@ -172,6 +174,17 @@ class RegisterSerializer(serializers.Serializer):
 
         role = attrs.get("role", "STUDENT")
         email = (attrs.get("email") or "").strip().lower()
+        password = attrs.get("password") or ""
+
+        weak_passwords = {"1234567890a", "123456789a", "password123", "qwerty1234", "1234567890"}
+        if password.lower() in weak_passwords:
+            raise serializers.ValidationError(
+                {"password": "This password is too common. Please choose a stronger password."}
+            )
+        try:
+            validate_password(password)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)[0]})
 
         if role == "STUDENT":
             idx = normalize_index_number(attrs.get("index_number"))
@@ -199,19 +212,30 @@ class RegisterSerializer(serializers.Serializer):
             if not registry_record:
                 raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
 
-            if not names_match_tolerantly(attrs.get("full_name"), registry_record.full_name):
-                raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
-
-            roster_email = (registry_record.institutional_email or "").strip().lower()
-            has_valid_roster_email = bool(
-                roster_email and "@" in roster_email and not roster_email.endswith("@pending.ucc.local")
-            )
-            if has_valid_roster_email:
-                if email != roster_email:
-                    raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
+            is_index_only = (not registry_record.name_verified) or not (registry_record.full_name or "").strip()
+            if is_index_only:
+                if not (attrs.get("full_name") or "").strip():
+                    raise serializers.ValidationError({"full_name": "Full name is required."})
+                if not email.endswith("@stu.ucc.edu.gh"):
+                    raise serializers.ValidationError(
+                        {"email": "Institutional email must end in @stu.ucc.edu.gh."}
+                    )
             else:
-                if not (email.endswith("@stu.ucc.edu.gh") or email.endswith("@ucc.edu.gh")):
+                if not names_match_tolerantly(attrs.get("full_name"), registry_record.full_name):
                     raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
+
+                roster_email = (registry_record.institutional_email or "").strip().lower()
+                has_valid_roster_email = bool(
+                    roster_email and "@" in roster_email and not roster_email.endswith("@pending.ucc.local")
+                )
+                if has_valid_roster_email:
+                    if email != roster_email:
+                        raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
+                else:
+                    if not (email.endswith("@stu.ucc.edu.gh") or email.endswith("@ucc.edu.gh")):
+                        raise serializers.ValidationError(
+                            {"email": "Institutional email must end in @stu.ucc.edu.gh."}
+                        )
 
             attrs["index_number"] = idx
             attrs["_registry_record"] = registry_record
@@ -304,8 +328,13 @@ class RegisterSerializer(serializers.Serializer):
 
         if role == "STUDENT":
             registry_record = registry_record or lookup_verified_student_record(validated_data["index_number"])
-            verified_dept = (registry_record.department if registry_record else None) or department
             verified_prog = (registry_record.programme if registry_record else None) or programme
+            # Server derives department strictly from the programme (ignoring any client department)
+            verified_dept = (
+                verified_prog.department
+                if verified_prog
+                else (registry_record.department if registry_record else None)
+            )
             verified_level = registry_record.academic_level if registry_record else validated_data.get("academic_level", "300")
             admission_year = registry_record.admission_year if registry_record else 2024
 

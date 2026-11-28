@@ -7,6 +7,7 @@ const ManageProgrammes = () => {
   const [programmes, setProgrammes] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [search, setSearch] = useState('');
+  const [needsDeptOnly, setNeedsDeptOnly] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProg, setEditingProg] = useState(null);
   const [prefixForm, setPrefixForm] = useState({ prefix: '', programme_id: '' });
@@ -156,13 +157,15 @@ const ManageProgrammes = () => {
   };
 
   const q = search.trim().toLowerCase();
-  const filteredProgrammes = programmes.filter(
-    (p) =>
+  const filteredProgrammes = programmes.filter((p) => {
+    if (needsDeptOnly && p.department) return false;
+    return (
       !q ||
       p.name.toLowerCase().includes(q) ||
       p.code.toLowerCase().includes(q) ||
       (p.department_name || '').toLowerCase().includes(q)
-  );
+    );
+  });
 
   return (
     <div className="space-y-6">
@@ -232,15 +235,28 @@ const ManageProgrammes = () => {
         </button>
       </form>
 
-      <div className="relative max-w-md">
-        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search programmes by name, code, or department..."
-          className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm"
-        />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[240px] max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search programmes by name, code, or department..."
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setNeedsDeptOnly((v) => !v)}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            needsDeptOnly
+              ? 'bg-amber-600 text-white'
+              : 'bg-white border border-slate-300 text-slate-700'
+          }`}
+        >
+          Needs Department ({programmes.filter((p) => !p.department).length})
+        </button>
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">

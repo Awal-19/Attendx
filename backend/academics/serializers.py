@@ -129,6 +129,9 @@ class DepartmentSerializer(serializers.ModelSerializer):
 class ProgrammeSerializer(serializers.ModelSerializer):
     department_name = serializers.CharField(source="department.name", read_only=True, allow_null=True)
     department_code = serializers.CharField(source="department.code", read_only=True, allow_null=True)
+    school_faculty_name = serializers.CharField(
+        source="department.school_faculty.name", read_only=True, allow_null=True
+    )
     college_name = serializers.CharField(source="department.college.name", read_only=True, allow_null=True)
     student_count = serializers.SerializerMethodField()
     course_count = serializers.SerializerMethodField()
@@ -146,6 +149,7 @@ class ProgrammeSerializer(serializers.ModelSerializer):
             "department",
             "department_name",
             "department_code",
+            "school_faculty_name",
             "college_name",
             "duration",
             "duration_years",

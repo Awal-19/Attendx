@@ -23,19 +23,16 @@ import { useToast } from '../../context/ToastContext';
 import api from '../../services/api';
 import SearchableCombobox from '../../components/common/SearchableCombobox';
 
-const ACADEMICS_CACHE_KEY = 'attendx_reg_academics_v1';
+const ACADEMICS_CACHE_KEY = 'attendx_reg_programmes_v2';
 
 const StudentRegisterPage = () => {
   const { register, verifyRegistrationOtp } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
 
-  const [departments, setDepartments] = useState([]);
   const [programmes, setProgrammes] = useState([]);
   const [academicsLoading, setAcademicsLoading] = useState(true);
   const [academicsError, setAcademicsError] = useState('');
-  const [showAllProgrammes, setShowAllProgrammes] = useState(false);
-  const [deptMismatchWarning, setDeptMismatchWarning] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [otpStep, setOtpStep] = useState(null);
@@ -68,26 +65,21 @@ const StudentRegisterPage = () => {
         const cached = sessionStorage.getItem(ACADEMICS_CACHE_KEY);
         if (cached) {
           const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed.departments) && Array.isArray(parsed.programmes)) {
-            setDepartments(parsed.departments);
+          if (Array.isArray(parsed.programmes)) {
             setProgrammes(parsed.programmes);
             setAcademicsLoading(false);
             return;
           }
         }
       }
-      const [deptRes, progRes] = await Promise.all([
-        api.get('/academics/departments/?for_student=true'),
-        api.get('/academics/programmes/'),
-      ]);
-      setDepartments(deptRes.data);
+      const progRes = await api.get('/academics/programmes/');
       setProgrammes(progRes.data);
       sessionStorage.setItem(
         ACADEMICS_CACHE_KEY,
-        JSON.stringify({ departments: deptRes.data, programmes: progRes.data })
+        JSON.stringify({ programmes: progRes.data })
       );
     } catch {
-      setAcademicsError('Could not load UCC departments and programmes. Please retry.');
+      setAcademicsError('Could not load UCC programmes. Please retry.');
     } finally {
       setAcademicsLoading(false);
     }
@@ -96,15 +88,6 @@ const StudentRegisterPage = () => {
   useEffect(() => {
     loadAcademics();
   }, []);
-
-  const deptLinkedProgrammes = formData.department_id
-    ? programmes.filter((p) => String(p.department) === String(formData.department_id))
-    : [];
-
-  const visibleProgrammes =
-    formData.department_id && deptLinkedProgrammes.length > 0 && !showAllProgrammes
-      ? deptLinkedProgrammes
-      : programmes;
 
   const selectedProgramme = programmes.find(
     (p) => String(p.id) === String(formData.programme_id)
@@ -119,38 +102,22 @@ const StudentRegisterPage = () => {
     return ['100', '200', '300', '400', '500', '600'];
   })();
 
-  const handleDepartmentChange = (deptId) => {
-    setDeptMismatchWarning('');
-    setShowAllProgrammes(false);
-    setFormData((prev) => ({
-      ...prev,
-      department_id: deptId,
-    }));
-  };
-
   const handleProgrammeChange = (progId, progObj) => {
     if (!progObj) {
-      setDeptMismatchWarning('');
-      setFormData((prev) => ({ ...prev, programme_id: '' }));
-      return;
-    }
-    if (progObj.department) {
-      if (formData.department_id && String(formData.department_id) !== String(progObj.department)) {
-        setDeptMismatchWarning(
-          `Note: ${progObj.name} belongs to ${progObj.department_name || 'another department'}.`
-        );
-      } else {
-        setDeptMismatchWarning('');
-      }
       setFormData((prev) => ({
         ...prev,
-        programme_id: progId,
-        department_id: prev.department_id || progObj.department,
+        programme_id: '',
+        department_id: '',
+        department_name: '',
       }));
-    } else {
-      setDeptMismatchWarning('');
-      setFormData((prev) => ({ ...prev, programme_id: progId }));
+      return;
     }
+    setFormData((prev) => ({
+      ...prev,
+      programme_id: progId,
+      department_id: progObj.department || '',
+      department_name: progObj.department_name || '',
+    }));
   };
 
   const handleSubmit = async (e) => {
@@ -512,7 +479,7 @@ const StudentRegisterPage = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, index_number: e.target.value.toUpperCase() })
                     }
-                    placeholder="PS/CSC/24/0044 or SB/PCM/25/0202"
+                    placeholder="PS/CSC/24/0044"
                     className="ucc-reg-input w-full pl-10 pr-3.5 py-2.5 rounded-xl text-white placeholder-blue-100/45 font-mono text-sm font-semibold tracking-wide"
                   />
                 </div>
@@ -567,7 +534,7 @@ const StudentRegisterPage = () => {
               </div>
             </div>
 
-            {/* Row 3: Department & Degree Programme */}
+            {/* Row 3: Searchable Programme & Auto-filled Locked Department */}
             {academicsError && (
               <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-400/40 text-xs text-rose-100 flex items-center justify-between gap-2">
                 <span>{academicsError}</span>
@@ -585,82 +552,59 @@ const StudentRegisterPage = () => {
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/95 mb-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                  <span>Department / School (Optional)</span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
+                  <span>Programme</span>
                 </label>
                 <SearchableCombobox
-                  label="Department"
-                  placeholder={academicsLoading ? 'Loading departments...' : 'Search department, code, or school...'}
-                  disabled={academicsLoading}
-                  options={departments}
-                  value={formData.department_id}
-                  onChange={(val) => handleDepartmentChange(val)}
-                  getOptionValue={(d) => d.id}
-                  getOptionLabel={(d) => `${d.name} (${d.code})`}
-                  getOptionSubtitle={(d) =>
-                    [d.school_faculty_name || d.faculty, d.college_name].filter(Boolean).join(' • ')
-                  }
-                  getOptionGroup={(d) =>
-                    `${d.college_name || 'University-wide'} → ${d.school_faculty_name || d.faculty || 'General'}`
-                  }
-                  getSearchFields={(d) => [d.name, d.code, d.school_faculty_name, d.faculty, d.college_name]}
-                  icon={Building2}
-                  emptyText="No matching teaching department found"
-                  inputClassName="ucc-reg-input text-white placeholder-blue-100/45"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/95">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
-                    <span>Programme</span>
-                  </label>
-                  {formData.department_id && deptLinkedProgrammes.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllProgrammes((s) => !s)}
-                      className="text-[11px] font-bold text-blue-200 hover:text-white underline cursor-pointer"
-                    >
-                      {showAllProgrammes
-                        ? `Filter to department (${deptLinkedProgrammes.length})`
-                        : `Show all programmes (${programmes.length})`}
-                    </button>
-                  )}
-                </div>
-                <SearchableCombobox
                   label="Programme"
-                  placeholder={academicsLoading ? 'Loading programmes...' : 'Search programme (e.g. Procurement, CSC, BCom)...'}
+                  placeholder={academicsLoading ? 'Loading programmes...' : 'Search programme, award, or school (e.g. Procurement, School of Business)...'}
                   disabled={academicsLoading}
-                  options={visibleProgrammes}
+                  options={programmes}
                   value={formData.programme_id}
                   onChange={(val, item) => handleProgrammeChange(val, item)}
                   getOptionValue={(p) => p.id}
                   getOptionLabel={(p) => p.name}
                   getOptionSubtitle={(p) =>
-                    [p.award || p.degree_type, p.department_name || 'Department not specified']
+                    [p.award || p.degree_type, p.department_name || 'Department not assigned yet', p.school_faculty_name]
                       .filter(Boolean)
                       .join(' • ')
                   }
-                  getSearchFields={(p) => [p.name, p.award, p.award_code, p.title, p.department_name]}
+                  getSearchFields={(p) => [
+                    p.name,
+                    p.award,
+                    p.award_code,
+                    p.title,
+                    p.department_name,
+                    p.school_faculty_name,
+                    p.college_name,
+                  ]}
                   icon={BookOpen}
                   emptyText="No matching programme found"
                   inputClassName="ucc-reg-input text-white placeholder-blue-100/45"
-                  dropdownFooter={
-                    formData.department_id && deptLinkedProgrammes.length > 0 && !showAllProgrammes ? (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllProgrammes(true)}
-                        className="w-full py-1.5 text-xs font-bold text-blue-300 hover:text-white cursor-pointer"
-                      >
-                        Show all {programmes.length} UCC programmes
-                      </button>
-                    ) : null
-                  }
                 />
-                {deptMismatchWarning && (
-                  <p className="mt-1 text-[11px] text-amber-200 font-medium">{deptMismatchWarning}</p>
-                )}
+              </div>
+
+              <div>
+                <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/95 mb-1.5">
+                  <Lock className="w-3 h-3 text-blue-300" />
+                  <span>Department (Auto-filled)</span>
+                </label>
+                <div className="relative">
+                  <Building2 className="w-4 h-4 text-blue-200/80 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    aria-label="Department (auto-filled from programme)"
+                    value={
+                      selectedProgramme
+                        ? selectedProgramme.department_name || 'Department not assigned yet'
+                        : 'Select a programme to auto-fill department'
+                    }
+                    className="ucc-reg-input w-full min-h-[44px] pl-10 pr-9 py-2.5 rounded-xl text-blue-100/90 text-sm font-medium opacity-85 cursor-not-allowed"
+                  />
+                  <Lock className="w-3.5 h-3.5 text-blue-200/70 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
               </div>
             </div>
 

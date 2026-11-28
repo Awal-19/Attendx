@@ -27,6 +27,7 @@ class UniversityStudentRecord(models.Model):
         ("EXCEL_IMPORT", "Excel (.xlsx) Import"),
         ("ACCESS_REQUEST", "Approved Student Access Request"),
         ("UNIVERSITY_API", "University Student Records API"),
+        ("SB/PCM/25 range", "SB/PCM/25 range"),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -36,7 +37,9 @@ class UniversityStudentRecord(models.Model):
         db_index=True,
         help_text="Official UCC Student Index Number, e.g., PS/CSC/24/0044",
     )
-    full_name = models.CharField(max_length=180)
+    full_name = models.CharField(max_length=180, null=True, blank=True, default="")
+    name_verified = models.BooleanField(default=True, db_index=True)
+    listed_in_group2_pdf = models.BooleanField(default=False)
     institutional_email = models.EmailField(null=True, blank=True, default=None, db_index=True)
     department = models.ForeignKey(
         Department,
@@ -97,7 +100,7 @@ class UniversityStudentRecord(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.index_number} — {self.full_name}"
+        return f"{self.index_number} — {self.full_name or 'Unverified Name'}"
 
 
 class StudentProfile(models.Model):

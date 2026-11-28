@@ -18,6 +18,7 @@ from academics.bsc_cs_importer import import_bsc_cs_rows, derive_level_from_code
 from academics.ucc_structure_importer import import_ucc_structure
 from students.models import StudentProfile, UniversityStudentRecord
 from students.normalization import normalize_index_number, is_valid_ucc_index_format
+from students.sb_pcm_importer import import_sb_pcm_rows
 
 
 class CourseCatalogTests(TestCase):
@@ -447,3 +448,98 @@ class CourseCatalogTests(TestCase):
         self.assertTrue(is_valid_ucc_index_format("SB/PCM/25/0202"))
         self.assertFalse(is_valid_ucc_index_format("INVALID-123"))
         self.assertFalse(is_valid_ucc_index_format("PS/CSC/2024/0159"))
+
+    def test_sb_pcm_25_import_idempotent_and_index_only_registration_flow(self):
+        csv_path = Path(__file__).resolve().parent / "data" / "sb_pcm_25_index_numbers.csv"
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        self.assertEqual(len(rows), 320)
+
+        dry = import_sb_pcm_rows(rows, dry_run=True)
+        self.assertEqual(dry["inserted"], 320)
+        self.assertEqual(UniversityStudentRecord.objects.filter(source="SB/PCM/25 range").count(), 0)
+
+        real = import_sb_pcm_rows(rows, dry_run=False)
+        self.assertEqual(real["inserted"], 320)
+        self.assertEqual(UniversityStudentRecord.objects.filter(source="SB/PCM/25 range", name_verified=False).count(), 320)
+
+        again = import_sb_pcm_rows(rows, dry_run=False)
+        self.assertEqual(again["inserted"], 0)
+
+        bsc_cs = Programme.objects.create(
+            name="BSc Computer Science",
+            code="BSC-CS-TEST",
+            department=self.dept,
+        )
+        no_dept_prog = Programme.objects.create(
+            name="BSc No Dept Programme",
+            code="BSC-ND-TEST",
+            department=None,
+        )
+
+        # Reject non-@stu.ucc.edu.gh email for index-only student
+        bad_email = self.client.post(
+            "/api/auth/register/",
+            {
+                "role": "STUDENT",
+                "full_name": "Gifty Twumwaa Owusu",
+                "index_number": "SB/PCM/25/0202",
+                "email": "gifty@gmail.com",
+                "password": "StrongerPassword!2026",
+                "programme_id": str(bsc_cs.id),
+            },
+            format="json",
+        )
+        self.assertEqual(bad_email.status_code, 400)
+
+        # Reject common weak password like 1234567890a
+        weak_pw = self.client.post(
+            "/api/auth/register/",
+            {
+                "role": "STUDENT",
+                "full_name": "Gifty Twumwaa Owusu",
+                "index_number": "SB/PCM/25/0202",
+                "email": "ssbpcm250202@stu.ucc.edu.gh",
+                "password": "1234567890a",
+                "programme_id": str(bsc_cs.id),
+            },
+            format="json",
+        )
+        self.assertEqual(weak_pw.status_code, 400)
+
+        # Forged department_id is ignored; server derives department from programme & requires OTP
+        ok_reg = self.client.post(
+            "/api/auth/register/",
+            {
+                "role": "STUDENT",
+                "full_name": "Gifty Twumwaa Owusu",
+                "index_number": "SB/PCM/25/0202",
+                "email": "ssbpcm250202@stu.ucc.edu.gh",
+                "password": "StrongerPassword!2026",
+                "programme_id": str(bsc_cs.id),
+                "department_id": str(self.other_dept.id),
+            },
+            format="json",
+        )
+        self.assertEqual(ok_reg.status_code, 201)
+        self.assertTrue(ok_reg.data["requires_otp"])
+        created_user = User.objects.get(email="ssbpcm250202@stu.ucc.edu.gh")
+        self.assertFalse(created_user.is_active)
+        self.assertEqual(created_user.student_profile.department_id, self.dept.id)
+
+        # Programme without department still completes registration with department=None
+        ok_no_dept = self.client.post(
+            "/api/auth/register/",
+            {
+                "role": "STUDENT",
+                "full_name": "Kwame Mensah",
+                "index_number": "SB/PCM/25/0203",
+                "email": "ssbpcm250203@stu.ucc.edu.gh",
+                "password": "StrongerPassword!2026",
+                "programme_id": str(no_dept_prog.id),
+            },
+            format="json",
+        )
+        self.assertEqual(ok_no_dept.status_code, 201)
+        u2 = User.objects.get(email="ssbpcm250203@stu.ucc.edu.gh")
+        self.assertIsNone(u2.student_profile.department)
