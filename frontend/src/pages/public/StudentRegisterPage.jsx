@@ -40,6 +40,7 @@ const StudentRegisterPage = () => {
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [resendingOtp, setResendingOtp] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [smsDelayFallback, setSmsDelayFallback] = useState(false);
   const [editingDest, setEditingDest] = useState(false);
   const [destInput, setDestInput] = useState('');
   const [alreadyRegistered, setAlreadyRegistered] = useState(false);
@@ -66,6 +67,23 @@ const StudentRegisterPage = () => {
     const t = setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
     return () => clearTimeout(t);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (!otpStep?.delivery_ok || otpStep?.delivery_channel !== 'PHONE' || !otpStep?.delivery_log_id) {
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.get(`/auth/register/otp-status/${otpStep.delivery_log_id}/`);
+        if (res.data?.suggest_email_fallback || res.data?.status !== 'DELIVERED') {
+          setSmsDelayFallback(true);
+        }
+      } catch {
+        setSmsDelayFallback(true);
+      }
+    }, 45000);
+    return () => clearTimeout(timer);
+  }, [otpStep]);
 
   const loadAcademics = async (forceRefresh = false) => {
     setAcademicsLoading(true);
@@ -144,11 +162,13 @@ const StudentRegisterPage = () => {
           index_number: result.index_number,
           delivery_ok: result.delivery_ok !== false,
           delivery_channel: result.delivery_channel || 'EMAIL',
+          delivery_log_id: result.delivery_log_id || '',
           destination: result.destination || '',
           destinations: result.destinations || {},
           fallback_channel: result.fallback_channel || null,
           error_message: result.delivery_ok === false ? result.message : '',
         });
+        setSmsDelayFallback(false);
         setResendCooldown(result.cooldown_seconds || 0);
         addToast(
           result.message,
@@ -217,11 +237,13 @@ const StudentRegisterPage = () => {
         ...prev,
         delivery_ok: true,
         delivery_channel: res.data.delivery_channel,
+        delivery_log_id: res.data.delivery_log_id || '',
         destination: res.data.destination,
         destinations: res.data.destinations || prev.destinations,
         fallback_channel: null,
         error_message: '',
       }));
+      setSmsDelayFallback(false);
       setResendCooldown(res.data.cooldown_seconds || 60);
       setEditingDest(false);
       setDestInput('');
@@ -808,6 +830,20 @@ const StudentRegisterPage = () => {
                         Try {otpStep.fallback_channel === 'EMAIL' ? 'Email' : 'Phone (SMS)'} instead
                       </button>
                     )}
+                  </div>
+                )}
+
+                {smsDelayFallback && otpStep.delivery_channel === 'PHONE' && otpStep.destinations?.email && (
+                  <div className="mt-2 p-3 rounded-xl bg-amber-500/20 border border-amber-300/40 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">Didn&apos;t get the SMS? Send it by email instead.</span>
+                    <button
+                      type="button"
+                      disabled={resendingOtp}
+                      onClick={() => handleResendOtp('EMAIL')}
+                      className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-bold hover:bg-amber-300 cursor-pointer"
+                    >
+                      Send by Email ({otpStep.destinations.email})
+                    </button>
                   </div>
                 )}
               </div>

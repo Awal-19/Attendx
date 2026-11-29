@@ -15,7 +15,7 @@ from .views import (
     RevokeStudentSessionsView,
     AdminSecurityAuditLogView,
 )
-from .registration_otp import RegisterVerifyOTPView, RegisterResendOTPView
+from .registration_otp import RegisterVerifyOTPView, RegisterResendOTPView, RegisterOTPDeliveryStatusView
 from .password_reset_views import (
     ForgotPasswordLinkRequestView,
     ResetPasswordVerifyView,
@@ -41,6 +41,7 @@ urlpatterns = [
     path("register/", RegisterView.as_view(), name="auth-register"),
     path("register/verify-otp/", RegisterVerifyOTPView.as_view(), name="auth-register-verify-otp"),
     path("register/resend-otp/", RegisterResendOTPView.as_view(), name="auth-register-resend-otp"),
+    path("register/otp-status/<uuid:log_id>/", RegisterOTPDeliveryStatusView.as_view(), name="auth-register-otp-status"),
     path("login/", LoginView.as_view(), name="auth-login"),
     path("student/login/", RoleLoginView.as_view(allowed_roles=["STUDENT"], portal_key="student"), name="auth-student-login"),
     path("lecturer/login/", RoleLoginView.as_view(allowed_roles=["LECTURER"], portal_key="lecturer"), name="auth-lecturer-login"),

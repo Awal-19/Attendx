@@ -108,16 +108,23 @@ class MessagingDeliveryLog(models.Model):
         ("SENT", "Sent"),
         ("DELIVERED", "Delivered"),
         ("FAILED", "Failed"),
+        ("DROPPED", "Dropped (Expired)"),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, db_index=True)
     provider = models.CharField(max_length=30)
+    route_type = models.CharField(max_length=30, blank=True, default="TRANSACTIONAL")
     masked_destination = models.CharField(max_length=120)
     purpose = models.CharField(max_length=50, default="GENERAL")
     provider_message_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
     status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="SENT", db_index=True)
     error_message = models.TextField(blank=True, default="")
+    otp_created_at = models.DateTimeField(null=True, blank=True)
+    handed_to_provider_at = models.DateTimeField(null=True, blank=True)
+    provider_accepted_at = models.DateTimeField(null=True, blank=True)
+    provider_delivered_at = models.DateTimeField(null=True, blank=True)
+    delivery_latency_ms = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -228,16 +235,23 @@ class MessagingDeliveryLog(models.Model):
         ("SENT", "Sent"),
         ("DELIVERED", "Delivered"),
         ("FAILED", "Failed"),
+        ("DROPPED", "Dropped (Expired)"),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, db_index=True)
     provider = models.CharField(max_length=30)
+    route_type = models.CharField(max_length=30, blank=True, default="TRANSACTIONAL")
     masked_destination = models.CharField(max_length=120)
     purpose = models.CharField(max_length=50, default="GENERAL")
     provider_message_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
     status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="SENT", db_index=True)
     error_message = models.TextField(blank=True, default="")
+    otp_created_at = models.DateTimeField(null=True, blank=True)
+    handed_to_provider_at = models.DateTimeField(null=True, blank=True)
+    provider_accepted_at = models.DateTimeField(null=True, blank=True)
+    provider_delivered_at = models.DateTimeField(null=True, blank=True)
+    delivery_latency_ms = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -302,16 +316,23 @@ class MessagingDeliveryLog(models.Model):
         ("SENT", "Sent"),
         ("DELIVERED", "Delivered"),
         ("FAILED", "Failed"),
+        ("DROPPED", "Dropped (Expired)"),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, db_index=True)
     provider = models.CharField(max_length=30)
+    route_type = models.CharField(max_length=30, blank=True, default="TRANSACTIONAL")
     masked_destination = models.CharField(max_length=120)
     purpose = models.CharField(max_length=50, default="GENERAL")
     provider_message_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
     status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="SENT", db_index=True)
     error_message = models.TextField(blank=True, default="")
+    otp_created_at = models.DateTimeField(null=True, blank=True)
+    handed_to_provider_at = models.DateTimeField(null=True, blank=True)
+    provider_accepted_at = models.DateTimeField(null=True, blank=True)
+    provider_delivered_at = models.DateTimeField(null=True, blank=True)
+    delivery_latency_ms = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -357,16 +378,23 @@ class MessagingDeliveryLog(models.Model):
         ("SENT", "Sent"),
         ("DELIVERED", "Delivered"),
         ("FAILED", "Failed"),
+        ("DROPPED", "Dropped (Expired)"),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, db_index=True)
     provider = models.CharField(max_length=30)
+    route_type = models.CharField(max_length=30, blank=True, default="TRANSACTIONAL")
     masked_destination = models.CharField(max_length=120)
     purpose = models.CharField(max_length=50, default="GENERAL")
     provider_message_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
     status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="SENT", db_index=True)
     error_message = models.TextField(blank=True, default="")
+    otp_created_at = models.DateTimeField(null=True, blank=True)
+    handed_to_provider_at = models.DateTimeField(null=True, blank=True)
+    provider_accepted_at = models.DateTimeField(null=True, blank=True)
+    provider_delivered_at = models.DateTimeField(null=True, blank=True)
+    delivery_latency_ms = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 

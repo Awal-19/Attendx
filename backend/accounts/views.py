@@ -99,6 +99,7 @@ class RegisterView(APIView):
                 {
                     "requires_otp": True,
                     "delivery_ok": bool(result.ok and otp),
+                    "delivery_log_id": result.log_id,
                     "index_number": user.student_profile.index_number,
                     "delivery_channel": otp.delivery_channel if otp else preferred_channel,
                     "destination": otp.destination_masked if otp else "",

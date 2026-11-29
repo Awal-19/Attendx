@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Mail, MessageSquare, RefreshCw, Send, CheckCircle2, XCircle } from 'lucide-react';
+import { Mail, MessageSquare, RefreshCw, Send, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -77,6 +77,17 @@ const MessagingHealth = () => {
         <div className="h-40 bg-slate-200 rounded-2xl animate-pulse" />
       ) : (
         <>
+          {(health?.alerts || []).length > 0 && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-1">
+              {(health.alerts || []).map((alert, idx) => (
+                <div key={idx} className="flex items-center gap-2 text-xs font-bold text-amber-900">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>{alert}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="grid sm:grid-cols-2 gap-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
               <div className="flex items-center justify-between">
@@ -113,7 +124,55 @@ const MessagingHealth = () => {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500">Sender ID: {health?.sms_sender_id || 'AttendX'}</p>
+              <p className="text-xs text-slate-500">
+                Sender ID: {health?.sms_sender_id || 'AttendX'}
+                {health?.sms_balance?.sms_balance !== null && health?.sms_balance?.sms_balance !== undefined
+                  ? ` • Balance: ${health.sms_balance.sms_balance} SMS (${health.sms_balance.main_balance || ''})`
+                  : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-3 gap-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-slate-500">Last 24h SMS Latency</p>
+              <p className="text-sm font-extrabold text-slate-900 mt-1">
+                Median:{' '}
+                {health?.metrics_24h?.sms_median_ms != null
+                  ? `${(health.metrics_24h.sms_median_ms / 1000).toFixed(1)}s`
+                  : '—'}{' '}
+                • p95:{' '}
+                {health?.metrics_24h?.sms_p95_ms != null
+                  ? `${(health.metrics_24h.sms_p95_ms / 1000).toFixed(1)}s`
+                  : '—'}
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-slate-500">Last 7d SMS Latency</p>
+              <p className="text-sm font-extrabold text-slate-900 mt-1">
+                Median:{' '}
+                {health?.metrics_7d?.sms_median_ms != null
+                  ? `${(health.metrics_7d.sms_median_ms / 1000).toFixed(1)}s`
+                  : '—'}{' '}
+                • p95:{' '}
+                {health?.metrics_7d?.sms_p95_ms != null
+                  ? `${(health.metrics_7d.sms_p95_ms / 1000).toFixed(1)}s`
+                  : '—'}
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-slate-500">24h Failure Rate by Provider</p>
+              <div className="mt-1 space-y-0.5 text-xs text-slate-700">
+                {Object.entries(health?.metrics_24h?.failure_rate_by_provider || {}).length === 0 ? (
+                  <span>No attempts in last 24h</span>
+                ) : (
+                  Object.entries(health?.metrics_24h?.failure_rate_by_provider || {}).map(([prov, stats]) => (
+                    <div key={prov} className="font-semibold">
+                      {prov}: {stats.failure_rate_pct}% ({stats.failed}/{stats.total})
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
 
@@ -171,6 +230,7 @@ const MessagingHealth = () => {
                     <th className="py-3 px-4">Recipient</th>
                     <th className="py-3 px-4">Purpose</th>
                     <th className="py-3 px-4">Message ID</th>
+                    <th className="py-3 px-4">Latency</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Error</th>
                     <th className="py-3 px-4 text-right">Check</th>
@@ -186,6 +246,9 @@ const MessagingHealth = () => {
                       <td className="py-3 px-4">{log.purpose}</td>
                       <td className="py-3 px-4 font-mono text-[11px] text-slate-500">
                         {log.provider_message_id || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
+                        {log.delivery_latency_ms != null ? `${(log.delivery_latency_ms / 1000).toFixed(1)}s` : '—'}
                       </td>
                       <td className="py-3 px-4">
                         <span

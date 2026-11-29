@@ -700,6 +700,7 @@ class MessagingAndOTPReliabilityTests(TestCase):
             format="json",
         )
         self.assertEqual(exp_res.status_code, 400)
+        self.assertIn("this code has expired", exp_res.data["error"].lower())
 
         # Restore expiry & unused flag, verify succeeds, sets verification_channel, and blocks reuse
         otp_obj.expires_at = timezone.now() + timedelta(minutes=10)
@@ -744,5 +745,79 @@ class MessagingAndOTPReliabilityTests(TestCase):
         self.assertEqual(allowed.status_code, 200)
         self.assertIn("email_provider", allowed.data)
         self.assertIn("sms_provider", allowed.data)
+        self.assertIn("metrics_24h", allowed.data)
+        self.assertIn("metrics_7d", allowed.data)
+        self.assertIn("alerts", allowed.data)
         self.assertIn("logs", allowed.data)
+
+    def test_stale_otp_dropped_45s_fallback_and_sms_failover(self):
+        import io
+        import urllib.error
+        from datetime import timedelta
+        from unittest.mock import MagicMock, patch
+        from django.utils import timezone
+        from accounts.messaging_service import get_sms_provider
+        from accounts.models import MessagingDeliveryLog
+
+        # 1. Queued/stale OTP older than 10 minutes is DROPPED and never sent
+        stale_ts = timezone.now() - timedelta(minutes=11)
+        with patch.dict("os.environ", {"ARKESEL_API_KEY": "test-arkesel"}), patch(
+            "accounts.messaging_service.urllib.request.urlopen"
+        ) as mock_open:
+            res = get_sms_provider().send_sms_with_result(
+                "0592007270",
+                "Your AttendX code is 123456. Valid for 10 minutes. Don't share it.",
+                purpose="REGISTRATION_OTP",
+                otp_created_at=stale_ts,
+            )
+        self.assertFalse(res.ok)
+        self.assertEqual(res.status, "DROPPED")
+        mock_open.assert_not_called()
+        self.assertEqual(MessagingDeliveryLog.objects.filter(status="DROPPED").count(), 1)
+
+        # 2. Failover SMS provider uses mNotify when Arkesel fails
+        http_500 = urllib.error.HTTPError(
+            url="https://sms.arkesel.com/api/v2/sms/send",
+            code=500,
+            msg="Server Error",
+            hdrs=None,
+            fp=io.BytesIO(b"error"),
+        )
+        mnotify_ok = MagicMock()
+        mnotify_ok.status = 200
+        mnotify_ok.read.return_value = b'{"status":"success","summary":{"_id":"mn_123"}}'
+        mnotify_cm = MagicMock()
+        mnotify_cm.__enter__.return_value = mnotify_ok
+        mnotify_cm.__exit__.return_value = False
+
+        def _side_effect(req, timeout=7):
+            if "arkesel.com" in req.full_url:
+                raise http_500
+            return mnotify_cm
+
+        with patch.dict(
+            "os.environ", {"ARKESEL_API_KEY": "test-arkesel", "MNOTIFY_API_KEY": "test-mnotify"}
+        ), patch("accounts.messaging_service.time.sleep"), patch(
+            "accounts.messaging_service.urllib.request.urlopen", side_effect=_side_effect
+        ):
+            failover_res = get_sms_provider().send_sms_with_result(
+                "0592007270",
+                "Your AttendX code is 654321. Valid for 10 minutes. Don't share it.",
+                purpose="REGISTRATION_OTP",
+            )
+        self.assertTrue(failover_res.ok)
+        self.assertEqual(failover_res.provider, "mnotify")
+        self.assertEqual(failover_res.message_id, "mn_123")
+
+        # 3. Provider delaying > 45s triggers suggest_email_fallback=True
+        delayed_log = MessagingDeliveryLog.objects.get(id=failover_res.log_id)
+        MessagingDeliveryLog.objects.filter(id=delayed_log.id).update(
+            created_at=timezone.now() - timedelta(seconds=50)
+        )
+        with patch("accounts.messaging_service.refresh_delivery_status", return_value="SENT"):
+            poll = self.client.get(f"/api/auth/register/otp-status/{delayed_log.id}/")
+        self.assertEqual(poll.status_code, 200)
+        self.assertTrue(poll.data["suggest_email_fallback"])
+        self.assertGreaterEqual(poll.data["elapsed_seconds"], 45)
+
 

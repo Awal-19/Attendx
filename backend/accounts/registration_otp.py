@@ -112,6 +112,7 @@ def issue_and_send_registration_otp(
     }
 
     code = f"{secrets.randbelow(1000000):06d}"
+    otp_created_at = timezone.now()
 
     if chosen == "PHONE":
         if not target_phone or not normalize_ghana_phone_for_sms(target_phone):
@@ -127,8 +128,9 @@ def issue_and_send_registration_otp(
             )
         result = get_sms_provider().send_sms_with_result(
             target_phone,
-            f"Your AttendX UCC verification code is {code}. Expires in 10 minutes.",
+            f"Your AttendX code is {code}. Valid for 10 minutes. Don't share it.",
             purpose="REGISTRATION_OTP",
+            otp_created_at=otp_created_at,
         )
         dest_masked = destinations["phone"]
     else:
@@ -147,15 +149,15 @@ def issue_and_send_registration_otp(
             target_email,
             "AttendX UCC – Student Registration Verification Code",
             (
-                f"<p>Your AttendX verification code is: "
+                f"<p>Your AttendX code is: "
                 f"<strong style='font-size:20px;letter-spacing:4px'>{code}</strong></p>"
-                "<p>This code expires in 10 minutes. Do not share it with anyone.</p>"
+                "<p>Valid for 10 minutes. Don't share it.</p>"
             ),
             (
-                f"Your AttendX verification code is: {code}\n\n"
-                "This code expires in 10 minutes. Do not share it with anyone."
+                f"Your AttendX code is {code}. Valid for 10 minutes. Don't share it."
             ),
             purpose="REGISTRATION_OTP",
+            otp_created_at=otp_created_at,
         )
         dest_masked = destinations["email"]
 
@@ -215,7 +217,7 @@ class RegisterVerifyOTPView(APIView):
             otp.save(update_fields=["is_used"])
             record_sanitized_registration_failure(request, idx, "OTP expired", action="OTP_FAILED")
             return Response(
-                {"error": "Verification code has expired. Please request a new code."},
+                {"error": "This code has expired. Request a new one."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -390,9 +392,43 @@ class RegisterResendOTPView(APIView):
             {
                 "delivery_ok": True,
                 "delivery_channel": otp.delivery_channel,
+                "delivery_log_id": result.log_id,
                 "destination": otp.destination_masked,
                 "destinations": destinations,
                 "cooldown_seconds": 60,
                 "message": f"A 6-digit verification code was sent to {otp.destination_masked}.",
+            }
+        )
+
+
+class RegisterOTPDeliveryStatusView(APIView):
+    """Polls provider delivery status for a registration OTP attempt to trigger 45s email fallback."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [OTPVerifyRateThrottle]
+
+    def get(self, request, log_id):
+        from .messaging_service import refresh_delivery_status
+        from .models import MessagingDeliveryLog
+
+        log_entry = MessagingDeliveryLog.objects.filter(id=log_id, purpose="REGISTRATION_OTP").first()
+        if not log_entry:
+            return Response({"error": "Delivery record not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        current_status = refresh_delivery_status(log_entry)
+        elapsed_seconds = max(0, int((timezone.now() - log_entry.created_at).total_seconds()))
+        suggest_email_fallback = (
+            log_entry.channel == "SMS"
+            and current_status != "DELIVERED"
+            and (elapsed_seconds >= 45 or current_status in ("FAILED", "DROPPED"))
+        )
+        return Response(
+            {
+                "log_id": str(log_entry.id),
+                "channel": log_entry.channel,
+                "provider": log_entry.provider,
+                "status": current_status,
+                "elapsed_seconds": elapsed_seconds,
+                "suggest_email_fallback": suggest_email_fallback,
             }
         )
