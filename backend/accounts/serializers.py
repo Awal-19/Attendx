@@ -309,6 +309,9 @@ class RegisterSerializer(serializers.Serializer):
 
             registry_record = lookup_verified_student_record(idx)
             if not registry_record:
+                from students.models import UniversityStudentRecord
+                if not UniversityStudentRecord.objects.filter(is_active=True).exists():
+                    raise serializers.ValidationError({"error": "Registration is not open yet."})
                 raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
 
             is_index_only = (not registry_record.name_verified) or not (registry_record.full_name or "").strip()

@@ -41,6 +41,7 @@ const StudentRegisterPage = () => {
   const [programmes, setProgrammes] = useState([]);
   const [academicsLoading, setAcademicsLoading] = useState(true);
   const [academicsError, setAcademicsError] = useState('');
+  const [rosterOpen, setRosterOpen] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [otpStep, setOtpStep] = useState(null);
@@ -109,6 +110,14 @@ const StudentRegisterPage = () => {
 
   useEffect(() => {
     loadAcademics();
+    api
+      .get('/auth/registration-status/')
+      .then((res) => {
+        if (res.data && res.data.roster_open === false) {
+          setRosterOpen(false);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const selectedProgramme = programmes.find(
@@ -551,6 +560,15 @@ const StudentRegisterPage = () => {
           />
 
           <form onSubmit={handleSubmit} className="relative z-10 space-y-4">
+            {!rosterOpen && (
+              <div className="p-4 rounded-2xl bg-amber-500/20 border border-amber-300/45 text-xs text-amber-100 space-y-1">
+                <p className="font-extrabold text-sm text-white">Registration is not open yet</p>
+                <p>
+                  The student class roster has not been imported yet. Please check back later or contact your department.
+                </p>
+              </div>
+            )}
+
             {/* Row 1: Full Name & Student Index Number */}
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
@@ -838,7 +856,7 @@ const StudentRegisterPage = () => {
             <div className="pt-1">
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || !rosterOpen}
                 className="ucc-reg-btn-primary w-full flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl disabled:opacity-60 text-white font-bold text-sm tracking-wide cursor-pointer"
               >
                 <span>

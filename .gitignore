@@ -21,3 +21,11 @@ mobile/dist-ios/
 
 
 seeds/.ucc_page_cache.json
+
+# Student roster & PII files
+seeds/Matched_Complete_Student_Records.xlsx
+seeds/sb_pcm_25_index_numbers.csv
+backend/academics/data/sb_pcm_25_index_numbers.csv
+seeds/*Student*
+attendx_backups/
+

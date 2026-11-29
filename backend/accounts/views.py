@@ -41,6 +41,23 @@ def get_tokens_for_user(user):
     }
 
 
+class RegistrationStatusView(APIView):
+    """Public check for whether the student class roster has been imported."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from students.models import UniversityStudentRecord
+
+        roster_open = UniversityStudentRecord.objects.filter(is_active=True).exists()
+        return Response(
+            {
+                "roster_open": roster_open,
+                "message": "" if roster_open else "Registration is not open yet.",
+            }
+        )
+
+
 class RegisterView(APIView):
     permission_classes = [permissions.AllowAny]
 

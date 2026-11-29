@@ -450,18 +450,22 @@ class CourseCatalogTests(TestCase):
         self.assertFalse(is_valid_ucc_index_format("PS/CSC/2024/0159"))
 
     def test_sb_pcm_25_import_idempotent_and_index_only_registration_flow(self):
-        csv_path = Path(__file__).resolve().parent / "data" / "sb_pcm_25_index_numbers.csv"
-        with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
-            rows = list(csv.DictReader(fh))
-        self.assertEqual(len(rows), 320)
+        rows = [
+            {
+                "index_number": f"SB/PCM/25/{n:04d}",
+                "source": "SB/PCM/25 range",
+                "listed_in_group2_pdf": "true",
+            }
+            for n in (1, 202, 203)
+        ]
 
         dry = import_sb_pcm_rows(rows, dry_run=True)
-        self.assertEqual(dry["inserted"], 320)
+        self.assertEqual(dry["inserted"], 3)
         self.assertEqual(UniversityStudentRecord.objects.filter(source="SB/PCM/25 range").count(), 0)
 
         real = import_sb_pcm_rows(rows, dry_run=False)
-        self.assertEqual(real["inserted"], 320)
-        self.assertEqual(UniversityStudentRecord.objects.filter(source="SB/PCM/25 range", name_verified=False).count(), 320)
+        self.assertEqual(real["inserted"], 3)
+        self.assertEqual(UniversityStudentRecord.objects.filter(source="SB/PCM/25 range", name_verified=False).count(), 3)
 
         again = import_sb_pcm_rows(rows, dry_run=False)
         self.assertEqual(again["inserted"], 0)
