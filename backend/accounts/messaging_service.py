@@ -1,7 +1,6 @@
 """
-Swappable Transactional Email (Resend) & Ghana SMS (Arkesel) Messaging Services.
-Falls back to console/logger in local development when API keys are not set.
-Never logs OTP codes or full email/phone addresses in production.
+Transactional Email Service (Resend HTTP API with Django mail fallback in dev).
+Never logs OTP codes or full email addresses in production.
 """
 
 from dataclasses import dataclass
@@ -9,10 +8,8 @@ from datetime import timedelta
 import json
 import logging
 import os
-import re
-import time
-import urllib.request
 import urllib.error
+import urllib.request
 from typing import Optional, Protocol
 
 from django.conf import settings
@@ -22,7 +19,7 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 USER_AGENT = "AttendX-Backend/1.0"
 OTP_MAX_AGE_SECONDS = 600  # 10 minutes
-PROVIDER_TIMEOUT_SECONDS = 7  # 2 attempts * 7s + 1s backoff <= 15s
+PROVIDER_TIMEOUT_SECONDS = 7
 
 
 @dataclass
@@ -44,32 +41,6 @@ def _mask_email(email: str) -> str:
     return f"{prefix}***@{domain}"
 
 
-def _mask_phone(phone: str) -> str:
-    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
-    if len(digits) < 4:
-        return "***"
-    return f"{'*' * (len(digits) - 4)}{digits[-4:]}"
-
-
-def normalize_ghana_phone_for_sms(phone: str) -> str:
-    """
-    Normalizes Ghana phone numbers to 233XXXXXXXXX (12 digits) required by Arkesel.
-    Accepts 0XXXXXXXXX, +233XXXXXXXXX, and 233XXXXXXXXX. Returns '' if invalid.
-    """
-    compact = re.sub(r"[\s\-()]+", "", (phone or "").strip())
-    if not compact:
-        return ""
-    if compact.startswith("+"):
-        compact = compact[1:]
-    if not compact.isdigit():
-        return ""
-    if compact.startswith("0") and len(compact) == 10:
-        return "233" + compact[1:]
-    if compact.startswith("233") and len(compact) == 12:
-        return compact
-    return ""
-
-
 def _is_stale_otp(otp_created_at) -> bool:
     if otp_created_at is None:
         return False
@@ -78,7 +49,6 @@ def _is_stale_otp(otp_created_at) -> bool:
 
 def _record_delivery_log(
     *,
-    channel: str,
     provider: str,
     masked_destination: str,
     purpose: str,
@@ -98,7 +68,7 @@ def _record_delivery_log(
             latency_ms = max(0, int((end_ts - start_ts).total_seconds() * 1000))
 
         entry = MessagingDeliveryLog.objects.create(
-            channel=channel,
+            channel="EMAIL",
             provider=provider,
             route_type=result.route_type or "TRANSACTIONAL",
             masked_destination=masked_destination,
@@ -151,7 +121,7 @@ class ResendEmailProvider:
         if _is_stale_otp(otp_created_at):
             res = DeliveryResult(ok=False, provider="resend", status="DROPPED", error="OTP expired (>10 min) before send; dropped.")
             res.log_id = _record_delivery_log(
-                channel="EMAIL", provider="resend", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
+                provider="resend", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
             )
             return res
 
@@ -194,7 +164,6 @@ class ResendEmailProvider:
             res = DeliveryResult(ok=False, provider="resend", status="FAILED", error=err)
 
         res.log_id = _record_delivery_log(
-            channel="EMAIL",
             provider="resend",
             masked_destination=masked,
             purpose=purpose,
@@ -226,7 +195,7 @@ class DjangoMailFallbackProvider:
         if _is_stale_otp(otp_created_at):
             res = DeliveryResult(ok=False, provider="console", status="DROPPED", error="OTP expired (>10 min) before send; dropped.")
             res.log_id = _record_delivery_log(
-                channel="EMAIL", provider="console", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
+                provider="console", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
             )
             return res
 
@@ -246,7 +215,6 @@ class DjangoMailFallbackProvider:
         except Exception as exc:
             res = DeliveryResult(ok=False, provider="console", status="FAILED", error=str(exc)[:300])
         res.log_id = _record_delivery_log(
-            channel="EMAIL",
             provider="console",
             masked_destination=masked,
             purpose=purpose,
@@ -269,375 +237,36 @@ def get_email_provider() -> EmailProvider:
     return DjangoMailFallbackProvider(from_email=from_email)
 
 
-class SMSProvider(Protocol):
-    def send_sms_with_result(
-        self, phone_number: str, message: str, purpose: str = "GENERAL", otp_created_at=None
-    ) -> DeliveryResult:
-        ...
-
-    def send_sms(self, phone_number: str, message: str) -> bool:
-        ...
-
-
-class ArkeselSMSProvider:
-    """
-    Arkesel SMS v2 API adapter (Ghana-friendly, transactional/OTP route).
-    Requires ARKESEL_API_KEY and ARKESEL_SENDER_ID env vars.
-    """
-
-    def __init__(self, api_key: str, sender_id: str):
-        self.api_key = api_key
-        self.sender_id = (sender_id or "AttendX")[:11]
-
-    def send_sms_with_result(
-        self, phone_number: str, message: str, purpose: str = "GENERAL", otp_created_at=None
-    ) -> DeliveryResult:
-        normalized = normalize_ghana_phone_for_sms(phone_number)
-        masked = _mask_phone(phone_number)
-        if _is_stale_otp(otp_created_at):
-            res = DeliveryResult(ok=False, provider="arkesel", status="DROPPED", error="OTP expired (>10 min) before send; dropped.")
-            res.log_id = _record_delivery_log(
-                channel="SMS", provider="arkesel", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
-            )
-            return res
-
-        if not normalized:
-            res = DeliveryResult(ok=False, provider="arkesel", status="FAILED", error="Invalid Ghana phone number.")
-            res.log_id = _record_delivery_log(
-                channel="SMS", provider="arkesel", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
-            )
-            return res
-
-        payload = json.dumps(
-            {
-                "sender": self.sender_id,
-                "message": message,
-                "recipients": [normalized],
-            }
-        ).encode("utf-8")
-
-        handed_at = timezone.now()
-        accepted_at = None
-        res = DeliveryResult(ok=False, provider="arkesel", status="FAILED", error="Unknown error")
-
-        # Max 1 retry within 15s total (2 attempts * 7s timeout + 1s pause)
-        for attempt in range(2):
-            if _is_stale_otp(otp_created_at):
-                res = DeliveryResult(ok=False, provider="arkesel", status="DROPPED", error="OTP expired (>10 min) during retry; dropped.")
-                break
-            req = urllib.request.Request(
-                "https://sms.arkesel.com/api/v2/sms/send",
-                data=payload,
-                headers={
-                    "api-key": self.api_key,
-                    "Content-Type": "application/json",
-                    "User-Agent": USER_AGENT,
-                },
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=PROVIDER_TIMEOUT_SECONDS) as resp:
-                    raw = resp.read().decode("utf-8", errors="replace")
-                    data = json.loads(raw) if raw else {}
-                    ok = 200 <= resp.status < 300 and str(data.get("status", "")).lower() != "error"
-                    msg_id = ""
-                    items = data.get("data")
-                    if isinstance(items, list) and items:
-                        msg_id = str(items[0].get("id") or "")
-                    err = "" if ok else str(data.get("message") or raw[:200])
-                    if ok:
-                        accepted_at = timezone.now()
-                    res = DeliveryResult(ok=ok, provider="arkesel", message_id=msg_id, status="SENT" if ok else "FAILED", error=err)
-                    if ok:
-                        break
-            except urllib.error.HTTPError as exc:
-                body = exc.read().decode("utf-8", errors="replace")[:300]
-                err = f"HTTP {exc.code}: {body}"
-                logger.warning("Arkesel SMS delivery failed (%s, attempt %d): %s", masked, attempt + 1, err)
-                res = DeliveryResult(ok=False, provider="arkesel", status="FAILED", error=err)
-                # Do not retry 4xx client/auth errors
-                if 400 <= exc.code < 500:
-                    break
-            except Exception as exc:
-                err = str(exc)[:300]
-                logger.warning("Arkesel SMS delivery error (%s, attempt %d): %s", masked, attempt + 1, err)
-                res = DeliveryResult(ok=False, provider="arkesel", status="FAILED", error=err)
-
-            if attempt == 0:
-                time.sleep(1.0)
-
-        res.log_id = _record_delivery_log(
-            channel="SMS",
-            provider="arkesel",
-            masked_destination=masked,
-            purpose=purpose,
-            result=res,
-            otp_created_at=otp_created_at,
-            handed_to_provider_at=handed_at,
-            provider_accepted_at=accepted_at,
-        )
-        return res
-
-    def send_sms(self, phone_number: str, message: str) -> bool:
-        return self.send_sms_with_result(phone_number, message).ok
-
-
-class MNotifySMSProvider:
-    """
-    mNotify SMS v2 API adapter (secondary Ghana SMS provider).
-    Requires MNOTIFY_API_KEY and optional MNOTIFY_SENDER_ID env vars.
-    """
-
-    def __init__(self, api_key: str, sender_id: str):
-        self.api_key = api_key
-        self.sender_id = (sender_id or "AttendX")[:11]
-
-    def send_sms_with_result(
-        self, phone_number: str, message: str, purpose: str = "GENERAL", otp_created_at=None
-    ) -> DeliveryResult:
-        normalized = normalize_ghana_phone_for_sms(phone_number)
-        masked = _mask_phone(phone_number)
-        if _is_stale_otp(otp_created_at):
-            res = DeliveryResult(ok=False, provider="mnotify", status="DROPPED", error="OTP expired (>10 min) before send; dropped.")
-            res.log_id = _record_delivery_log(
-                channel="SMS", provider="mnotify", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
-            )
-            return res
-
-        if not normalized:
-            res = DeliveryResult(ok=False, provider="mnotify", status="FAILED", error="Invalid Ghana phone number.")
-            res.log_id = _record_delivery_log(
-                channel="SMS", provider="mnotify", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
-            )
-            return res
-
-        payload = json.dumps(
-            {
-                "recipient": [normalized],
-                "sender": self.sender_id,
-                "message": message,
-                "is_schedule": False,
-                "schedule_date": "",
-            }
-        ).encode("utf-8")
-
-        handed_at = timezone.now()
-        accepted_at = None
-        res = DeliveryResult(ok=False, provider="mnotify", status="FAILED", error="Unknown error")
-
-        for attempt in range(2):
-            if _is_stale_otp(otp_created_at):
-                res = DeliveryResult(ok=False, provider="mnotify", status="DROPPED", error="OTP expired (>10 min) during retry; dropped.")
-                break
-            req = urllib.request.Request(
-                f"https://api.mnotify.com/api/sms/quick?key={self.api_key}",
-                data=payload,
-                headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=PROVIDER_TIMEOUT_SECONDS) as resp:
-                    raw = resp.read().decode("utf-8", errors="replace")
-                    data = json.loads(raw) if raw else {}
-                    ok = 200 <= resp.status < 300 and str(data.get("status", "")).lower() == "success"
-                    summary = data.get("summary") or {}
-                    msg_id = str(summary.get("_id") or "")
-                    err = "" if ok else str(data.get("message") or raw[:200])
-                    if ok:
-                        accepted_at = timezone.now()
-                    res = DeliveryResult(ok=ok, provider="mnotify", message_id=msg_id, status="SENT" if ok else "FAILED", error=err)
-                    if ok:
-                        break
-            except urllib.error.HTTPError as exc:
-                body = exc.read().decode("utf-8", errors="replace")[:300]
-                err = f"HTTP {exc.code}: {body}"
-                logger.warning("mNotify SMS delivery failed (%s, attempt %d): %s", masked, attempt + 1, err)
-                res = DeliveryResult(ok=False, provider="mnotify", status="FAILED", error=err)
-                if 400 <= exc.code < 500:
-                    break
-            except Exception as exc:
-                err = str(exc)[:300]
-                logger.warning("mNotify SMS delivery error (%s, attempt %d): %s", masked, attempt + 1, err)
-                res = DeliveryResult(ok=False, provider="mnotify", status="FAILED", error=err)
-            if attempt == 0:
-                time.sleep(1.0)
-
-        res.log_id = _record_delivery_log(
-            channel="SMS",
-            provider="mnotify",
-            masked_destination=masked,
-            purpose=purpose,
-            result=res,
-            otp_created_at=otp_created_at,
-            handed_to_provider_at=handed_at,
-            provider_accepted_at=accepted_at,
-        )
-        return res
-
-    def send_sms(self, phone_number: str, message: str) -> bool:
-        return self.send_sms_with_result(phone_number, message).ok
-
-
-class FailoverSMSProvider:
-    """Tries primary SMS provider and automatically fails over to secondary if primary fails."""
-
-    def __init__(self, primary: SMSProvider, secondary: SMSProvider):
-        self.primary = primary
-        self.secondary = secondary
-
-    def send_sms_with_result(
-        self, phone_number: str, message: str, purpose: str = "GENERAL", otp_created_at=None
-    ) -> DeliveryResult:
-        res = self.primary.send_sms_with_result(
-            phone_number, message, purpose=purpose, otp_created_at=otp_created_at
-        )
-        if res.ok or res.status == "DROPPED":
-            return res
-        logger.warning("Primary SMS provider (%s) failed; failing over to secondary.", res.provider)
-        return self.secondary.send_sms_with_result(
-            phone_number, message, purpose=purpose, otp_created_at=otp_created_at
-        )
-
-    def send_sms(self, phone_number: str, message: str) -> bool:
-        return self.send_sms_with_result(phone_number, message).ok
-
-
-class ConsoleSMSFallbackProvider:
-    def send_sms_with_result(
-        self, phone_number: str, message: str, purpose: str = "GENERAL", otp_created_at=None
-    ) -> DeliveryResult:
-        masked = _mask_phone(phone_number)
-        if _is_stale_otp(otp_created_at):
-            res = DeliveryResult(ok=False, provider="console", status="DROPPED", error="OTP expired (>10 min) before send; dropped.")
-            res.log_id = _record_delivery_log(
-                channel="SMS", provider="console", masked_destination=masked, purpose=purpose, result=res, otp_created_at=otp_created_at
-            )
-            return res
-        handed_at = timezone.now()
-        if getattr(settings, "DEBUG", False):
-            logger.info("[DEV SMS -> %s] %s", masked, message)
-        else:
-            logger.info("[DEV SMS -> %s] (suppressed in prod)", masked)
-        accepted_at = timezone.now()
-        res = DeliveryResult(ok=True, provider="console", status="SENT")
-        res.log_id = _record_delivery_log(
-            channel="SMS",
-            provider="console",
-            masked_destination=masked,
-            purpose=purpose,
-            result=res,
-            otp_created_at=otp_created_at,
-            handed_to_provider_at=handed_at,
-            provider_accepted_at=accepted_at,
-        )
-        return res
-
-    def send_sms(self, phone_number: str, message: str) -> bool:
-        return self.send_sms_with_result(phone_number, message).ok
-
-
-def get_sms_provider() -> SMSProvider:
-    arkesel_key = os.getenv("ARKESEL_API_KEY", "").strip()
-    sender_id = os.getenv("ARKESEL_SENDER_ID", "AttendX").strip() or "AttendX"
-    mnotify_key = os.getenv("MNOTIFY_API_KEY", "").strip()
-    mnotify_sender = os.getenv("MNOTIFY_SENDER_ID", sender_id).strip() or sender_id
-
-    if arkesel_key and mnotify_key:
-        return FailoverSMSProvider(
-            ArkeselSMSProvider(api_key=arkesel_key, sender_id=sender_id),
-            MNotifySMSProvider(api_key=mnotify_key, sender_id=mnotify_sender),
-        )
-    if arkesel_key:
-        return ArkeselSMSProvider(api_key=arkesel_key, sender_id=sender_id)
-    if mnotify_key:
-        return MNotifySMSProvider(api_key=mnotify_key, sender_id=mnotify_sender)
-    return ConsoleSMSFallbackProvider()
-
-
-def get_arkesel_balance() -> dict:
-    """Queries Arkesel account SMS balance (returns empty/unknown if unconfigured)."""
-    key = os.getenv("ARKESEL_API_KEY", "").strip()
-    if not key:
-        return {"configured": False, "sms_balance": None, "main_balance": None}
-    try:
-        req = urllib.request.Request(
-            "https://sms.arkesel.com/api/v2/clients/balance-details",
-            headers={"api-key": key, "User-Agent": USER_AGENT},
-        )
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            inner = data.get("data") or {}
-            return {
-                "configured": True,
-                "sms_balance": inner.get("sms_balance"),
-                "main_balance": inner.get("main_balance"),
-            }
-    except Exception as exc:
-        return {"configured": True, "sms_balance": None, "main_balance": None, "error": str(exc)[:120]}
-
-
 def refresh_delivery_status(log_entry) -> str:
-    """Queries Resend, Arkesel, or mNotify for the latest delivery status of a MessagingDeliveryLog."""
-    if not log_entry.provider_message_id:
+    """Queries Resend for the latest delivery status of a MessagingDeliveryLog."""
+    if not log_entry.provider_message_id or log_entry.provider != "resend":
         return log_entry.status
     try:
-        new_status = log_entry.status
-        if log_entry.provider == "arkesel":
-            key = os.getenv("ARKESEL_API_KEY", "").strip()
-            if not key:
-                return log_entry.status
-            req = urllib.request.Request(
-                f"https://sms.arkesel.com/api/v2/sms/{log_entry.provider_message_id}",
-                headers={"api-key": key, "User-Agent": USER_AGENT},
-            )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                st = str((data.get("data") or {}).get("status") or "").upper()
-                if "DELIVER" in st:
-                    new_status = "DELIVERED"
-                elif "FAIL" in st or "REJECT" in st:
-                    new_status = "FAILED"
-        elif log_entry.provider == "mnotify":
-            key = os.getenv("MNOTIFY_API_KEY", "").strip()
-            if not key:
-                return log_entry.status
-            req = urllib.request.Request(
-                f"https://api.mnotify.com/api/campaign/{log_entry.provider_message_id}?key={key}",
-                headers={"User-Agent": USER_AGENT},
-            )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                st = str((data.get("report") or {}).get("status") or "").upper()
-                if "DELIVER" in st:
-                    new_status = "DELIVERED"
-                elif "FAIL" in st or "REJECT" in st:
-                    new_status = "FAILED"
-        elif log_entry.provider == "resend":
-            key = os.getenv("RESEND_API_KEY", "").strip()
-            if not key:
-                return log_entry.status
-            req = urllib.request.Request(
-                f"https://api.resend.com/emails/{log_entry.provider_message_id}",
-                headers={"Authorization": f"Bearer {key}", "User-Agent": USER_AGENT},
-            )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                st = str(data.get("last_event") or "").upper()
-                if "DELIVER" in st:
-                    new_status = "DELIVERED"
-                elif "BOUNC" in st or "FAIL" in st:
-                    new_status = "FAILED"
-
-        if new_status != log_entry.status:
-            log_entry.status = new_status
-            fields = ["status", "updated_at"]
-            if new_status == "DELIVERED" and not log_entry.provider_delivered_at:
-                now_ts = timezone.now()
-                log_entry.provider_delivered_at = now_ts
-                start_ts = log_entry.otp_created_at or log_entry.handed_to_provider_at or log_entry.created_at
-                log_entry.delivery_latency_ms = max(0, int((now_ts - start_ts).total_seconds() * 1000))
-                fields.extend(["provider_delivered_at", "delivery_latency_ms"])
-            log_entry.save(update_fields=fields)
+        key = os.getenv("RESEND_API_KEY", "").strip()
+        if not key:
+            return log_entry.status
+        req = urllib.request.Request(
+            f"https://api.resend.com/emails/{log_entry.provider_message_id}",
+            headers={"Authorization": f"Bearer {key}", "User-Agent": USER_AGENT},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            st = str(data.get("last_event") or "").upper()
+            new_status = log_entry.status
+            if "DELIVER" in st:
+                new_status = "DELIVERED"
+            elif "BOUNC" in st or "FAIL" in st:
+                new_status = "FAILED"
+            if new_status != log_entry.status:
+                log_entry.status = new_status
+                fields = ["status", "updated_at"]
+                if new_status == "DELIVERED" and not log_entry.provider_delivered_at:
+                    now_ts = timezone.now()
+                    log_entry.provider_delivered_at = now_ts
+                    start_ts = log_entry.otp_created_at or log_entry.handed_to_provider_at or log_entry.created_at
+                    log_entry.delivery_latency_ms = max(0, int((now_ts - start_ts).total_seconds() * 1000))
+                    fields.extend(["provider_delivered_at", "delivery_latency_ms"])
+                log_entry.save(update_fields=fields)
     except Exception:
         pass
     return log_entry.status

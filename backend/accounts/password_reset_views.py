@@ -21,7 +21,6 @@ from lecturers.models import LecturerProfile
 from students.models import StudentProfile
 from students.normalization import normalize_index_number
 from .messaging_service import (
-    get_sms_provider,
     send_email_change_verification,
     send_password_changed_email,
     send_password_reset_email,
@@ -283,158 +282,10 @@ class ResetPasswordConfirmView(APIView):
         )
 
 
-class SmsPasswordResetRequestView(APIView):
-    """Backup SMS OTP reset for students without a working email on file (6 digits, 10m expiry)."""
-
-    permission_classes = [permissions.AllowAny]
-    throttle_classes = [PasswordResetThrottle]
-
-    def post(self, request):
-        start_ts = time.monotonic()
-        identifier = (request.data.get("identifier") or "").strip()
-        if not identifier:
-            return Response(
-                {"error": "Please enter your index number or email."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        rl_id = hashlib.sha256(f"sms:{identifier.lower()}".encode("utf-8")).hexdigest()[:16]
-        if not _check_account_rl(rl_id, limit=5, window_seconds=3600):
-            return Response(
-                {"error": "Too many SMS reset requests. Please try again later."},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        user = _resolve_user(identifier)
-        now = timezone.now()
-        phone = ""
-        if user:
-            phone = (user.phone_number or "").strip()
-            if not phone and hasattr(user, "registry_record") and user.registry_record:
-                phone = (user.registry_record.phone_number or "").strip()
-
-        if user and phone:
-            PasswordResetToken.objects.filter(user=user, channel="SMS", used_at__isnull=True).update(used_at=now)
-            code = f"{secrets.randbelow(1000000):06d}"
-            PasswordResetToken.objects.create(
-                user=user,
-                token_hash=make_password(code),
-                channel="SMS",
-                expires_at=now + timedelta(minutes=10),
-                max_attempts=5,
-            )
-            get_sms_provider().send_sms(
-                phone,
-                f"AttendX UCC password reset code: {code}. Expires in 10 minutes. Do not share.",
-            )
-            record_security_audit(
-                action="PASSWORD_RESET",
-                description="SMS password reset code requested.",
-                actor=user,
-                affected_model="User",
-                affected_id=user.id,
-                request=request,
-            )
-        else:
-            make_password(secrets.token_urlsafe(8))
-
-        _constant_time_pad(start_ts)
-        return Response(
-            {
-                "message": "If an account with a registered phone number exists, we've sent a 6-digit code.",
-            }
-        )
-
-
-class SmsPasswordResetConfirmView(APIView):
-    """Confirms 6-digit SMS OTP (max 5 attempts) and updates password."""
-
-    permission_classes = [permissions.AllowAny]
-    throttle_classes = [PasswordResetThrottle]
-
-    def post(self, request):
-        identifier = (request.data.get("identifier") or "").strip()
-        code = (request.data.get("code") or "").strip()
-        new_password = request.data.get("new_password") or ""
-        confirm_password = request.data.get("confirm_password") or new_password
-
-        if not identifier or not code or not new_password:
-            return Response(
-                {"error": "Index number, 6-digit code, and new password are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if new_password != confirm_password:
-            return Response(
-                {"error": "New password and confirmation do not match."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user = _resolve_user(identifier)
-        now = timezone.now()
-        token_obj = (
-            PasswordResetToken.objects.filter(
-                user=user, channel="SMS", used_at__isnull=True, expires_at__gt=now
-            ).first()
-            if user
-            else None
-        )
-        if not token_obj:
-            return Response(
-                {"error": "Invalid or expired verification code."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if token_obj.attempts >= token_obj.max_attempts:
-            return Response(
-                {"error": "Maximum verification attempts exceeded. Request a new code."},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        if not check_password(code, token_obj.token_hash):
-            token_obj.attempts += 1
-            if token_obj.attempts >= token_obj.max_attempts:
-                token_obj.used_at = now
-                token_obj.save(update_fields=["attempts", "used_at"])
-            else:
-                token_obj.save(update_fields=["attempts"])
-            return Response(
-                {"error": "Invalid verification code."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            validate_password(new_password, user=user)
-        except DjangoValidationError as exc:
-            return Response(
-                {"error": " ".join(exc.messages)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user.set_password(new_password)
-        user.failed_login_attempts = 0
-        user.locked_until = None
-        user.save(update_fields=["password", "failed_login_attempts", "locked_until", "updated_at"])
-        token_obj.used_at = now
-        token_obj.save(update_fields=["used_at"])
-
-        revoke_all_user_sessions(user, actor=user, request=request)
-        for _, verified_addr in _get_verified_emails(user):
-            send_password_changed_email(verified_addr, user.full_name)
-
-        record_security_audit(
-            action="PASSWORD_RESET",
-            description="Password reset completed via SMS OTP.",
-            actor=user,
-            affected_model="User",
-            affected_id=user.id,
-            request=request,
-        )
-        return Response({"message": "Your password has been updated. Please sign in."})
-
-
 class AdminAssistedStudentResetView(APIView):
     """
     Admin-only action to generate a one-time 24-hour reset link for a student
-    who has no working email/phone. Admins never see or choose the student's password.
+    who has no working email. Admins never see or choose the student's password.
     """
 
     permission_classes = [IsSuperAdmin]

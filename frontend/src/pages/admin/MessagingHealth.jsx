@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Mail, MessageSquare, RefreshCw, Send, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
+import { Mail, RefreshCw, Send, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 
 const MessagingHealth = () => {
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [testChannel, setTestChannel] = useState('SMS');
   const [testDest, setTestDest] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
   const { addToast } = useToast();
@@ -32,13 +31,13 @@ const MessagingHealth = () => {
     setSendingTest(true);
     try {
       const res = await api.post('/auth/messaging-health/test/', {
-        channel: testChannel,
+        channel: 'EMAIL',
         destination: testDest,
       });
-      addToast(`Test ${testChannel} sent! ID: ${res.data.message_id || 'ok'}`, 'success');
+      addToast(`Test Email sent! ID: ${res.data.message_id || 'ok'}`, 'success');
       loadHealth();
     } catch (err) {
-      addToast(err.response?.data?.error || `Test ${testChannel} failed.`, 'error');
+      addToast(err.response?.data?.error || 'Test Email failed.', 'error');
       loadHealth();
     } finally {
       setSendingTest(false);
@@ -61,7 +60,7 @@ const MessagingHealth = () => {
         <div>
           <h2 className="text-2xl font-extrabold text-slate-900">Messaging Health &amp; Diagnostics</h2>
           <p className="text-sm text-slate-500">
-            Email (Resend) and SMS (Arkesel) configuration status, recent delivery attempts, and live test sender
+            Email (Resend) configuration status, delivery latency, and live test sender
           </p>
         </div>
         <button
@@ -88,75 +87,49 @@ const MessagingHealth = () => {
             </div>
           )}
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <Mail className="w-4 h-4 text-indigo-600" />
-                  <span>Email Provider ({health?.email_provider})</span>
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Mail className="w-4 h-4 text-indigo-600" />
+                <span>Email Provider ({health?.email_provider})</span>
+              </span>
+              {health?.email_configured ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Configured
                 </span>
-                {health?.email_configured ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Configured
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-xs font-bold">
-                    <XCircle className="w-3.5 h-3.5" /> Missing Key
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500">Sender: {health?.email_from || 'Not set'}</p>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <MessageSquare className="w-4 h-4 text-emerald-600" />
-                  <span>SMS Provider ({health?.sms_provider})</span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-xs font-bold">
+                  <XCircle className="w-3.5 h-3.5" /> Missing Key
                 </span>
-                {health?.sms_configured ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Configured
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-xs font-bold">
-                    <XCircle className="w-3.5 h-3.5" /> Missing Key
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500">
-                Sender ID: {health?.sms_sender_id || 'AttendX'}
-                {health?.sms_balance?.sms_balance !== null && health?.sms_balance?.sms_balance !== undefined
-                  ? ` • Balance: ${health.sms_balance.sms_balance} SMS (${health.sms_balance.main_balance || ''})`
-                  : ''}
-              </p>
+              )}
             </div>
+            <p className="text-xs text-slate-500">Sender: {health?.email_from || 'Not set'}</p>
           </div>
 
           <div className="grid sm:grid-cols-3 gap-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-4">
-              <p className="text-[11px] font-bold uppercase text-slate-500">Last 24h SMS Latency</p>
+              <p className="text-[11px] font-bold uppercase text-slate-500">Last 24h Email Latency</p>
               <p className="text-sm font-extrabold text-slate-900 mt-1">
                 Median:{' '}
-                {health?.metrics_24h?.sms_median_ms != null
-                  ? `${(health.metrics_24h.sms_median_ms / 1000).toFixed(1)}s`
+                {health?.metrics_24h?.email_median_ms != null
+                  ? `${(health.metrics_24h.email_median_ms / 1000).toFixed(1)}s`
                   : '—'}{' '}
                 • p95:{' '}
-                {health?.metrics_24h?.sms_p95_ms != null
-                  ? `${(health.metrics_24h.sms_p95_ms / 1000).toFixed(1)}s`
+                {health?.metrics_24h?.email_p95_ms != null
+                  ? `${(health.metrics_24h.email_p95_ms / 1000).toFixed(1)}s`
                   : '—'}
               </p>
             </div>
             <div className="bg-white rounded-2xl border border-slate-200 p-4">
-              <p className="text-[11px] font-bold uppercase text-slate-500">Last 7d SMS Latency</p>
+              <p className="text-[11px] font-bold uppercase text-slate-500">Last 7d Email Latency</p>
               <p className="text-sm font-extrabold text-slate-900 mt-1">
                 Median:{' '}
-                {health?.metrics_7d?.sms_median_ms != null
-                  ? `${(health.metrics_7d.sms_median_ms / 1000).toFixed(1)}s`
+                {health?.metrics_7d?.email_median_ms != null
+                  ? `${(health.metrics_7d.email_median_ms / 1000).toFixed(1)}s`
                   : '—'}{' '}
                 • p95:{' '}
-                {health?.metrics_7d?.sms_p95_ms != null
-                  ? `${(health.metrics_7d.sms_p95_ms / 1000).toFixed(1)}s`
+                {health?.metrics_7d?.email_p95_ms != null
+                  ? `${(health.metrics_7d.email_p95_ms / 1000).toFixed(1)}s`
                   : '—'}
               </p>
             </div>
@@ -180,29 +153,16 @@ const MessagingHealth = () => {
             onSubmit={handleSendTest}
             className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-end gap-3"
           >
-            <div>
-              <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                Channel
-              </label>
-              <select
-                value={testChannel}
-                onChange={(e) => setTestChannel(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
-              >
-                <option value="SMS">SMS (Arkesel)</option>
-                <option value="EMAIL">Email (Resend)</option>
-              </select>
-            </div>
             <div className="flex-1 min-w-[220px]">
               <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                Test Recipient ({testChannel === 'SMS' ? 'Ghana Phone e.g. 0592007270' : 'Email'})
+                Test Recipient Email
               </label>
               <input
-                type="text"
+                type="email"
                 required
                 value={testDest}
                 onChange={(e) => setTestDest(e.target.value)}
-                placeholder={testChannel === 'SMS' ? '0592007270' : 'you@ucc.edu.gh'}
+                placeholder="you@ucc.edu.gh"
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
               />
             </div>
@@ -212,21 +172,21 @@ const MessagingHealth = () => {
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{sendingTest ? 'Sending...' : 'Send Test Message'}</span>
+              <span>{sendingTest ? 'Sending...' : 'Send Test Email'}</span>
             </button>
           </form>
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                Last 20 Delivery Attempts
+                Last 20 Email Delivery Attempts
               </h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                    <th className="py-3 px-4">Channel</th>
+                    <th className="py-3 px-4">Provider</th>
                     <th className="py-3 px-4">Recipient</th>
                     <th className="py-3 px-4">Purpose</th>
                     <th className="py-3 px-4">Message ID</th>
@@ -239,9 +199,7 @@ const MessagingHealth = () => {
                 <tbody className="divide-y divide-slate-200/70 text-xs">
                   {(health?.logs || []).map((log) => (
                     <tr key={log.id} className="hover:bg-slate-50">
-                      <td className="py-3 px-4 font-bold">
-                        {log.channel} ({log.provider})
-                      </td>
+                      <td className="py-3 px-4 font-bold">{log.provider}</td>
                       <td className="py-3 px-4 font-mono">{log.masked_destination}</td>
                       <td className="py-3 px-4">{log.purpose}</td>
                       <td className="py-3 px-4 font-mono text-[11px] text-slate-500">
@@ -288,4 +246,3 @@ const MessagingHealth = () => {
 };
 
 export default MessagingHealth;
-

@@ -16,12 +16,10 @@ class AccountsConfig(AppConfig):
         missing = []
         if not os.getenv("RESEND_API_KEY", "").strip():
             missing.append("RESEND_API_KEY")
-        if not os.getenv("ARKESEL_API_KEY", "").strip():
-            missing.append("ARKESEL_API_KEY")
         if not os.getenv("EMAIL_FROM", "").strip():
             missing.append("EMAIL_FROM")
         if missing:
             logger.error(
-                "PRODUCTION MESSAGING CONFIG MISSING: %s. OTP emails/SMS will fail until configured.",
+                "PRODUCTION MESSAGING CONFIG MISSING: %s. OTP emails will fail until configured.",
                 ", ".join(missing),
             )

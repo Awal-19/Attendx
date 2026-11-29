@@ -92,22 +92,22 @@ class RegisterView(APIView):
             otp, result, destinations = issue_and_send_registration_otp(
                 user, registry_record, channel=preferred_channel
             )
-            other_channel = "EMAIL" if preferred_channel in ("PHONE", "SMS") else (
-                "PHONE" if destinations.get("phone") else (
-                    "PERSONAL_EMAIL" if preferred_channel == "SCHOOL_EMAIL" and destinations.get("personal_email") else (
-                        "SCHOOL_EMAIL" if preferred_channel == "PERSONAL_EMAIL" and destinations.get("school_email") else None
-                    )
+            other_channel = (
+                "PERSONAL_EMAIL"
+                if preferred_channel == "SCHOOL_EMAIL" and destinations.get("personal_email")
+                else (
+                    "SCHOOL_EMAIL"
+                    if preferred_channel == "PERSONAL_EMAIL" and destinations.get("school_email")
+                    else None
                 )
             )
-            other_label = "SMS" if other_channel == "PHONE" else "Email"
-            chosen_label = "SMS" if preferred_channel in ("PHONE", "SMS") else "Email"
             return Response(
                 {
                     "requires_otp": True,
                     "delivery_ok": bool(result.ok and otp),
                     "delivery_log_id": result.log_id,
                     "index_number": user.student_profile.index_number,
-                    "delivery_channel": otp.delivery_channel if otp else ("PHONE" if preferred_channel in ("PHONE", "SMS") else "EMAIL"),
+                    "delivery_channel": "EMAIL",
                     "selected_option": destinations.get("selected_option") or preferred_channel,
                     "destination": otp.destination_masked if otp else "",
                     "destinations": destinations,
@@ -118,7 +118,11 @@ class RegisterView(APIView):
                         f"A 6-digit verification code was sent to {otp.destination_masked}. "
                         "Enter it within 10 minutes to activate your account."
                         if result.ok and otp
-                        else f"We couldn't send the code by {chosen_label}. Try {other_label} instead."
+                        else (
+                            "We couldn't send the code to that email right now. Try your other email instead."
+                            if other_channel
+                            else "We couldn't send the verification email right now. Please check your email address or try again."
+                        )
                     ),
                 },
                 status=status.HTTP_201_CREATED,

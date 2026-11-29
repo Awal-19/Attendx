@@ -569,13 +569,13 @@ class MessagingAndOTPReliabilityTests(TestCase):
         )
 
     def test_phone_normalization(self):
-        from accounts.messaging_service import normalize_ghana_phone_for_sms
+        from accounts.phone_views import normalize_ghana_phone
 
-        self.assertEqual(normalize_ghana_phone_for_sms("0592007270"), "233592007270")
-        self.assertEqual(normalize_ghana_phone_for_sms("+233592007270"), "233592007270")
-        self.assertEqual(normalize_ghana_phone_for_sms("233 59 200 7270"), "233592007270")
-        self.assertEqual(normalize_ghana_phone_for_sms("12345"), "")
-        self.assertEqual(normalize_ghana_phone_for_sms(""), "")
+        self.assertEqual(normalize_ghana_phone("0592007270"), "0592007270")
+        self.assertEqual(normalize_ghana_phone("+233592007270"), "0592007270")
+        self.assertEqual(normalize_ghana_phone("233 59 200 7270"), "0592007270")
+        self.assertEqual(normalize_ghana_phone("12345"), "")
+        self.assertEqual(normalize_ghana_phone(""), "")
 
     def test_otp_delivery_success_failure_limits_and_verify(self):
         from datetime import timedelta
@@ -585,15 +585,15 @@ class MessagingAndOTPReliabilityTests(TestCase):
         from django.utils import timezone
         from accounts.models import MessagingDeliveryLog, RegistrationOTP
 
-        # 1. Mocked SMS failure (HTTP 403) returns honest failure with EMAIL fallback
+        # 1. Mocked Email failure (HTTP 403) returns honest failure
         http_403 = urllib.error.HTTPError(
-            url="https://sms.arkesel.com/api/v2/sms/send",
+            url="https://api.resend.com/emails",
             code=403,
             msg="Forbidden",
             hdrs=None,
             fp=io.BytesIO(b'{"message":"Forbidden"}'),
         )
-        with patch.dict("os.environ", {"ARKESEL_API_KEY": "test-arkesel"}), patch(
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-resend"}), patch(
             "accounts.messaging_service.urllib.request.urlopen", side_effect=http_403
         ):
             reg_fail = self.client.post(
@@ -602,21 +602,20 @@ class MessagingAndOTPReliabilityTests(TestCase):
                     "role": "STUDENT",
                     "full_name": "Ama Serwaa",
                     "index_number": "SB/PCM/25/0901",
-                    "email": "ssbpcm250901@stu.ucc.edu.gh",
+                    "school_email": "ssbpcm250901@stu.ucc.edu.gh",
                     "phone_number": "0592007270",
                     "password": "StrongerPassword!2026",
                     "programme_id": str(self.prog.id),
-                    "preferred_channel": "PHONE",
+                    "preferred_channel": "SCHOOL_EMAIL",
                 },
                 format="json",
             )
         self.assertEqual(reg_fail.status_code, 201)
         self.assertFalse(reg_fail.data["delivery_ok"])
-        self.assertEqual(reg_fail.data["fallback_channel"], "EMAIL")
         self.assertIn("couldn't send", reg_fail.data["message"].lower())
-        self.assertEqual(MessagingDeliveryLog.objects.filter(status="FAILED", channel="SMS").count(), 1)
+        self.assertEqual(MessagingDeliveryLog.objects.filter(status="FAILED", channel="EMAIL").count(), 1)
 
-        # 2. Switch channel via resend-otp to EMAIL (cooldown bypassed since previous send failed)
+        # 2. Resend via EMAIL succeeds
         user = User.objects.get(email="ssbpcm250901@stu.ucc.edu.gh")
         mock_resp = MagicMock()
         mock_resp.status = 200
@@ -624,7 +623,6 @@ class MessagingAndOTPReliabilityTests(TestCase):
         mock_cm = MagicMock()
         mock_cm.__enter__.return_value = mock_resp
         mock_cm.__exit__.return_value = False
-        # Clear rate-limit cache for clean resend test
         from django.core.cache import cache
         cache.clear()
         with patch.dict(
@@ -634,7 +632,7 @@ class MessagingAndOTPReliabilityTests(TestCase):
                 "/api/auth/register/resend-otp/",
                 {
                     "index_number": "SB/PCM/25/0901",
-                    "channel": "EMAIL",
+                    "channel": "SCHOOL_EMAIL",
                 },
                 format="json",
             )
@@ -744,29 +742,37 @@ class MessagingAndOTPReliabilityTests(TestCase):
         allowed = self.client.get("/api/auth/messaging-health/")
         self.assertEqual(allowed.status_code, 200)
         self.assertIn("email_provider", allowed.data)
-        self.assertIn("sms_provider", allowed.data)
+        self.assertNotIn("sms_provider", allowed.data)
         self.assertIn("metrics_24h", allowed.data)
         self.assertIn("metrics_7d", allowed.data)
         self.assertIn("alerts", allowed.data)
         self.assertIn("logs", allowed.data)
 
-    def test_stale_otp_dropped_45s_fallback_and_sms_failover(self):
-        import io
-        import urllib.error
+    def test_no_sms_routes_and_optional_unverified_phone(self):
         from datetime import timedelta
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import patch
         from django.utils import timezone
-        from accounts.messaging_service import get_sms_provider
+        from accounts.messaging_service import get_email_provider
         from accounts.models import MessagingDeliveryLog
 
-        # 1. Queued/stale OTP older than 10 minutes is DROPPED and never sent
+        # 1. All SMS endpoints are gone (404)
+        self.assertEqual(self.client.post("/api/auth/forgot-password/sms/", {}, format="json").status_code, 404)
+        self.assertEqual(self.client.post("/api/auth/reset-password/sms/", {}, format="json").status_code, 404)
+        self.assertEqual(self.client.post("/api/auth/profile/phone/confirm/", {}, format="json").status_code, 404)
+        self.assertEqual(
+            self.client.get("/api/auth/register/otp-status/00000000-0000-0000-0000-000000000000/").status_code, 404
+        )
+
+        # 2. Stale email OTP older than 10 minutes is dropped
         stale_ts = timezone.now() - timedelta(minutes=11)
-        with patch.dict("os.environ", {"ARKESEL_API_KEY": "test-arkesel"}), patch(
+        with patch.dict("os.environ", {"RESEND_API_KEY": "test-resend"}), patch(
             "accounts.messaging_service.urllib.request.urlopen"
         ) as mock_open:
-            res = get_sms_provider().send_sms_with_result(
-                "0592007270",
-                "Your AttendX code is 123456. Valid for 10 minutes. Don't share it.",
+            res = get_email_provider().send_html_with_result(
+                "ssbpcm250901@stu.ucc.edu.gh",
+                "Test",
+                "<p>123456</p>",
+                "123456",
                 purpose="REGISTRATION_OTP",
                 otp_created_at=stale_ts,
             )
@@ -775,50 +781,23 @@ class MessagingAndOTPReliabilityTests(TestCase):
         mock_open.assert_not_called()
         self.assertEqual(MessagingDeliveryLog.objects.filter(status="DROPPED").count(), 1)
 
-        # 2. Failover SMS provider uses mNotify when Arkesel fails
-        http_500 = urllib.error.HTTPError(
-            url="https://sms.arkesel.com/api/v2/sms/send",
-            code=500,
-            msg="Server Error",
-            hdrs=None,
-            fp=io.BytesIO(b"error"),
+        # 3. Optional phone number updates directly without SMS verification
+        student = User.objects.create_user(
+            email="optphone@stu.ucc.edu.gh",
+            password="StrongerPassword!2026",
+            role="STUDENT",
+            full_name="Opt Phone",
         )
-        mnotify_ok = MagicMock()
-        mnotify_ok.status = 200
-        mnotify_ok.read.return_value = b'{"status":"success","summary":{"_id":"mn_123"}}'
-        mnotify_cm = MagicMock()
-        mnotify_cm.__enter__.return_value = mnotify_ok
-        mnotify_cm.__exit__.return_value = False
-
-        def _side_effect(req, timeout=7):
-            if "arkesel.com" in req.full_url:
-                raise http_500
-            return mnotify_cm
-
-        with patch.dict(
-            "os.environ", {"ARKESEL_API_KEY": "test-arkesel", "MNOTIFY_API_KEY": "test-mnotify"}
-        ), patch("accounts.messaging_service.time.sleep"), patch(
-            "accounts.messaging_service.urllib.request.urlopen", side_effect=_side_effect
-        ):
-            failover_res = get_sms_provider().send_sms_with_result(
-                "0592007270",
-                "Your AttendX code is 654321. Valid for 10 minutes. Don't share it.",
-                purpose="REGISTRATION_OTP",
-            )
-        self.assertTrue(failover_res.ok)
-        self.assertEqual(failover_res.provider, "mnotify")
-        self.assertEqual(failover_res.message_id, "mn_123")
-
-        # 3. Provider delaying > 45s triggers suggest_email_fallback=True
-        delayed_log = MessagingDeliveryLog.objects.get(id=failover_res.log_id)
-        MessagingDeliveryLog.objects.filter(id=delayed_log.id).update(
-            created_at=timezone.now() - timedelta(seconds=50)
+        self.client.force_authenticate(user=student)
+        phone_ok = self.client.post(
+            "/api/auth/profile/phone/request/",
+            {"phone_number": "+233 59 200 7270"},
+            format="json",
         )
-        with patch("accounts.messaging_service.refresh_delivery_status", return_value="SENT"):
-            poll = self.client.get(f"/api/auth/register/otp-status/{delayed_log.id}/")
-        self.assertEqual(poll.status_code, 200)
-        self.assertTrue(poll.data["suggest_email_fallback"])
-        self.assertGreaterEqual(poll.data["elapsed_seconds"], 45)
+        self.assertEqual(phone_ok.status_code, 200)
+        self.assertEqual(phone_ok.data["phone_number"], "0592007270")
+        student.refresh_from_db()
+        self.assertEqual(student.phone_number, "0592007270")
 
 
 class DualEmailAndIdentityConfirmationTests(TestCase):

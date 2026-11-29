@@ -15,13 +15,11 @@ from .views import (
     RevokeStudentSessionsView,
     AdminSecurityAuditLogView,
 )
-from .registration_otp import RegisterVerifyOTPView, RegisterResendOTPView, RegisterOTPDeliveryStatusView
+from .registration_otp import RegisterVerifyOTPView, RegisterResendOTPView
 from .password_reset_views import (
     ForgotPasswordLinkRequestView,
     ResetPasswordVerifyView,
     ResetPasswordConfirmView,
-    SmsPasswordResetRequestView,
-    SmsPasswordResetConfirmView,
     AdminAssistedStudentResetView,
     ProfileEmailChangeRequestView,
     ProfileEmailChangeConfirmView,
@@ -30,7 +28,6 @@ from .password_reset_views import (
 )
 from .phone_views import (
     StudentPhoneChangeRequestView,
-    StudentPhoneChangeConfirmView,
     ReportIncorrectRosterDetailsView,
 )
 from .messaging_views import (
@@ -48,7 +45,6 @@ urlpatterns = [
     path("register/", RegisterView.as_view(), name="auth-register"),
     path("register/verify-otp/", RegisterVerifyOTPView.as_view(), name="auth-register-verify-otp"),
     path("register/resend-otp/", RegisterResendOTPView.as_view(), name="auth-register-resend-otp"),
-    path("register/otp-status/<uuid:log_id>/", RegisterOTPDeliveryStatusView.as_view(), name="auth-register-otp-status"),
     path("login/", LoginView.as_view(), name="auth-login"),
     path("student/login/", RoleLoginView.as_view(allowed_roles=["STUDENT"], portal_key="student"), name="auth-student-login"),
     path("lecturer/login/", RoleLoginView.as_view(allowed_roles=["LECTURER"], portal_key="lecturer"), name="auth-lecturer-login"),
@@ -57,14 +53,11 @@ urlpatterns = [
     path("logout/", LogoutView.as_view(), name="auth-logout"),
     path("profile/", ProfileView.as_view(), name="auth-profile"),
     path("profile/phone/request/", StudentPhoneChangeRequestView.as_view(), name="auth-profile-phone-request"),
-    path("profile/phone/confirm/", StudentPhoneChangeConfirmView.as_view(), name="auth-profile-phone-confirm"),
     path("profile/report-issue/", ReportIncorrectRosterDetailsView.as_view(), name="auth-profile-report-issue"),
     path("change-password/", ChangePasswordView.as_view(), name="auth-change-password"),
     path("forgot-password/", ForgotPasswordLinkRequestView.as_view(), name="auth-forgot-password"),
-    path("forgot-password/sms/", SmsPasswordResetRequestView.as_view(), name="auth-forgot-password-sms"),
     path("reset-password/verify/", ResetPasswordVerifyView.as_view(), name="auth-reset-password-verify"),
     path("reset-password/", ResetPasswordConfirmView.as_view(), name="auth-reset-password-confirm"),
-    path("reset-password/sms/", SmsPasswordResetConfirmView.as_view(), name="auth-reset-password-sms"),
     path("profile/email-change/", ProfileEmailChangeRequestView.as_view(), name="auth-profile-email-change"),
     path("profile/email-change/confirm/", ProfileEmailChangeConfirmView.as_view(), name="auth-profile-email-confirm"),
     path("profile/verify-email/request/", ProfileVerifyEmailRequestView.as_view(), name="auth-profile-verify-email-request"),

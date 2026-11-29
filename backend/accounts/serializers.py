@@ -238,7 +238,7 @@ class RegisterSerializer(serializers.Serializer):
         return (value or "").strip().lower()
 
     def validate(self, attrs):
-        from .messaging_service import normalize_ghana_phone_for_sms
+        from .phone_views import normalize_ghana_phone
         from .registration_otp import GENERIC_ROSTER_MISMATCH_MSG
 
         role = attrs.get("role", "STUDENT")
@@ -323,8 +323,14 @@ class RegisterSerializer(serializers.Serializer):
             valid_roster_email = (
                 roster_email if roster_email and "@" in roster_email and not roster_email.endswith("@pending.ucc.local") else ""
             )
-            roster_phone = normalize_ghana_phone_for_sms(registry_record.phone_number or "")
-            typed_phone = normalize_ghana_phone_for_sms(attrs.get("phone_number") or "")
+            roster_phone = normalize_ghana_phone(registry_record.phone_number or "")
+            raw_phone = (attrs.get("phone_number") or "").strip()
+            typed_phone = normalize_ghana_phone(raw_phone) if raw_phone else ""
+            if raw_phone and not typed_phone:
+                raise serializers.ValidationError(
+                    {"phone_number": "Enter a valid Ghana phone number (e.g. 0241234567 or +233 24 123 4567)."}
+                )
+            attrs["phone_number"] = typed_phone
 
             identity_confirmed = bool(
                 (school_email and valid_roster_email and school_email == valid_roster_email)

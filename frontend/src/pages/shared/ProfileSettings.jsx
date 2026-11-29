@@ -86,27 +86,12 @@ const ProfileSettings = () => {
     setPhoneSaving(true);
     try {
       const res = await api.post('/auth/profile/phone/request/', { phone_number: newPhone });
-      setPhoneOtpStep(true);
-      addToast(res.data?.message || '6-digit verification code sent via SMS.', 'info');
-    } catch (err) {
-      addToast(err.response?.data?.error || 'Invalid phone number.', 'error');
-    } finally {
-      setPhoneSaving(false);
-    }
-  };
-
-  const handleConfirmPhoneOtp = async (e) => {
-    e.preventDefault();
-    setPhoneSaving(true);
-    try {
-      await api.post('/auth/profile/phone/confirm/', { code: phoneOtpCode });
       await refreshProfile();
       setEditingPhone(false);
       setPhoneOtpStep(false);
-      setPhoneOtpCode('');
-      addToast('Phone number verified and updated!', 'success');
+      addToast(res.data?.message || 'Contact phone number updated.', 'success');
     } catch (err) {
-      addToast(err.response?.data?.error || 'Invalid or expired verification code.', 'error');
+      addToast(err.response?.data?.error || 'Invalid phone number.', 'error');
     } finally {
       setPhoneSaving(false);
     }
@@ -286,50 +271,11 @@ const ProfileSettings = () => {
                     disabled={phoneSaving}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
                   >
-                    {phoneSaving ? 'Sending Code...' : 'Save & Send SMS Code'}
+                    {phoneSaving ? 'Saving...' : 'Save Contact Phone'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setEditingPhone(false)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {editingPhone && phoneOtpStep && (
-              <form onSubmit={handleConfirmPhoneOtp} className="space-y-3 pt-2 border-t border-slate-200">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Enter 6-Digit SMS Verification Code
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={6}
-                    value={phoneOtpCode}
-                    onChange={(e) => setPhoneOtpCode(e.target.value)}
-                    placeholder="123456"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm font-mono focus:outline-none focus:border-blue-600"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="submit"
-                    disabled={phoneSaving}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>{phoneSaving ? 'Verifying...' : 'Verify & Save'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingPhone(false);
-                      setPhoneOtpStep(false);
-                    }}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
                   >
                     Cancel

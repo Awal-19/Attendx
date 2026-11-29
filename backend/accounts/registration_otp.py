@@ -19,8 +19,6 @@ from students.normalization import is_valid_ucc_index_format, normalize_index_nu
 from .messaging_service import (
     DeliveryResult,
     get_email_provider,
-    get_sms_provider,
-    normalize_ghana_phone_for_sms,
 )
 from .models import RegistrationOTP, SecurityAuditLog, User
 from .security_service import get_client_ip, parse_device_info, record_successful_login
@@ -87,7 +85,7 @@ def record_sanitized_registration_failure(request, index_number: str, reason: st
     )
 
 
-def _resolve_destinations(user: User, registry_record: UniversityStudentRecord) -> tuple[str, str, str]:
+def _resolve_destinations(user: User, registry_record: UniversityStudentRecord) -> tuple[str, str]:
     school_email = (getattr(user, "school_email", None) or "").strip().lower()
     personal_email = (getattr(user, "personal_email", None) or "").strip().lower()
     if not school_email and not personal_email:
@@ -97,8 +95,7 @@ def _resolve_destinations(user: User, registry_record: UniversityStudentRecord) 
                 school_email = fallback
             else:
                 personal_email = fallback
-    target_phone = (user.phone_number or registry_record.phone_number or "").strip()
-    return school_email, personal_email, target_phone
+    return school_email, personal_email
 
 
 def issue_and_send_registration_otp(
@@ -107,31 +104,34 @@ def issue_and_send_registration_otp(
     channel: str = "AUTO",
 ) -> tuple[RegistrationOTP | None, DeliveryResult, dict]:
     raw_ch = str(channel or "AUTO").strip().upper()
-    school_email, personal_email, target_phone = _resolve_destinations(user, registry_record)
+    school_email, personal_email = _resolve_destinations(user, registry_record)
     destinations = {
         "school_email": mask_email(school_email) if school_email else "",
         "personal_email": mask_email(personal_email) if personal_email else "",
         "email": mask_email(school_email or personal_email) if (school_email or personal_email) else "",
-        "phone": mask_phone(target_phone) if target_phone else "",
     }
 
     if raw_ch in ("PHONE", "SMS"):
-        chosen = "PHONE"
-        target_email = ""
-        target_email_type = ""
-        chosen_key = "PHONE"
-    elif raw_ch == "PERSONAL_EMAIL":
-        chosen = "EMAIL"
+        return (
+            None,
+            DeliveryResult(
+                ok=False,
+                provider="resend",
+                status="FAILED",
+                error="Verification codes are sent by email only.",
+            ),
+            destinations,
+        )
+
+    if raw_ch == "PERSONAL_EMAIL":
         target_email = personal_email
         target_email_type = "PERSONAL"
         chosen_key = "PERSONAL_EMAIL"
     elif raw_ch == "SCHOOL_EMAIL":
-        chosen = "EMAIL"
         target_email = school_email
         target_email_type = "SCHOOL"
         chosen_key = "SCHOOL_EMAIL"
     else:
-        chosen = "EMAIL"
         if school_email:
             target_email = school_email
             target_email_type = "SCHOOL"
@@ -144,52 +144,31 @@ def issue_and_send_registration_otp(
     code = f"{secrets.randbelow(1000000):06d}"
     otp_created_at = timezone.now()
 
-    if chosen == "PHONE":
-        if not target_phone or not normalize_ghana_phone_for_sms(target_phone):
-            return (
-                None,
-                DeliveryResult(
-                    ok=False,
-                    provider="arkesel",
-                    status="FAILED",
-                    error="No valid Ghana phone number is set for SMS. Enter a Ghana number or use Email.",
-                ),
-                destinations,
-            )
-        result = get_sms_provider().send_sms_with_result(
-            target_phone,
-            f"Your AttendX code is {code}. Valid for 10 minutes. Don't share it.",
-            purpose="REGISTRATION_OTP",
-            otp_created_at=otp_created_at,
-        )
-        dest_masked = destinations["phone"]
-    else:
-        if not target_email:
-            return (
-                None,
-                DeliveryResult(
-                    ok=False,
-                    provider="resend",
-                    status="FAILED",
-                    error="No email address is set for that choice. Enter an email or pick another channel.",
-                ),
-                destinations,
-            )
-        result = get_email_provider().send_html_with_result(
-            target_email,
-            "AttendX UCC – Student Registration Verification Code",
-            (
-                f"<p>Your AttendX code is: "
-                f"<strong style='font-size:20px;letter-spacing:4px'>{code}</strong></p>"
-                "<p>Valid for 10 minutes. Don't share it.</p>"
+    if not target_email:
+        return (
+            None,
+            DeliveryResult(
+                ok=False,
+                provider="resend",
+                status="FAILED",
+                error="No email address is set for that choice. Enter an email address.",
             ),
-            (
-                f"Your AttendX code is {code}. Valid for 10 minutes. Don't share it."
-            ),
-            purpose="REGISTRATION_OTP",
-            otp_created_at=otp_created_at,
+            destinations,
         )
-        dest_masked = mask_email(target_email)
+
+    result = get_email_provider().send_html_with_result(
+        target_email,
+        "AttendX UCC – Student Registration Verification Code",
+        (
+            f"<p>Your AttendX code is: "
+            f"<strong style='font-size:20px;letter-spacing:4px'>{code}</strong></p>"
+            "<p>Valid for 10 minutes. Don't share it.</p>"
+        ),
+        f"Your AttendX code is {code}. Valid for 10 minutes. Don't share it.",
+        purpose="REGISTRATION_OTP",
+        otp_created_at=otp_created_at,
+    )
+    dest_masked = mask_email(target_email)
 
     if not result.ok:
         return None, result, destinations
@@ -200,7 +179,7 @@ def issue_and_send_registration_otp(
         index_number=registry_record.index_number,
         purpose="STUDENT_REG",
         code_hash=make_password(code),
-        delivery_channel=chosen,
+        delivery_channel="EMAIL",
         target_email=target_email,
         target_email_type=target_email_type,
         destination_masked=dest_masked,
@@ -448,28 +427,30 @@ class RegisterResendOTPView(APIView):
                 user.email = new_personal
             user.save(update_fields=["personal_email", "email", "updated_at"])
 
-        new_phone = (request.data.get("phone_number") or "").strip()
-        if new_phone:
-            if not normalize_ghana_phone_for_sms(new_phone):
-                return Response(
-                    {"error": "Provide a valid Ghana phone number (e.g. 0592007270 or +233592007270)."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            user.phone_number = new_phone
-            user.save(update_fields=["phone_number", "updated_at"])
+        if channel in ("PHONE", "SMS"):
+            return Response(
+                {"error": "Verification codes are sent by email only."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         otp, result, destinations = issue_and_send_registration_otp(user, registry_record, channel=channel)
         if not result.ok or not otp:
-            other = "EMAIL" if channel in ("PHONE", "SMS") else "PHONE"
-            label = "SMS" if channel in ("PHONE", "SMS") else "Email"
-            other_label = "Email" if other == "EMAIL" else "SMS"
+            other = (
+                "PERSONAL_EMAIL"
+                if channel == "SCHOOL_EMAIL" and destinations.get("personal_email")
+                else ("SCHOOL_EMAIL" if channel == "PERSONAL_EMAIL" and destinations.get("school_email") else None)
+            )
             return Response(
                 {
                     "delivery_ok": False,
-                    "delivery_channel": channel,
-                    "fallback_channel": other if destinations.get(other.lower() if other == "EMAIL" else "phone") else None,
+                    "delivery_channel": "EMAIL",
+                    "fallback_channel": other,
                     "destinations": destinations,
-                    "error": f"We couldn't send the code by {label}. Try {other_label} instead.",
+                    "error": (
+                        "We couldn't send the code to that email. Try your other email instead."
+                        if other
+                        else "We couldn't send the verification email right now. Check the address or try again."
+                    ),
                     "provider_error": result.error,
                 },
                 status=status.HTTP_502_BAD_GATEWAY,
@@ -479,44 +460,12 @@ class RegisterResendOTPView(APIView):
         return Response(
             {
                 "delivery_ok": True,
-                "delivery_channel": otp.delivery_channel,
+                "delivery_channel": "EMAIL",
+                "selected_option": destinations.get("selected_option") or channel,
                 "delivery_log_id": result.log_id,
                 "destination": otp.destination_masked,
                 "destinations": destinations,
                 "cooldown_seconds": 60,
                 "message": f"A 6-digit verification code was sent to {otp.destination_masked}.",
-            }
-        )
-
-
-class RegisterOTPDeliveryStatusView(APIView):
-    """Polls provider delivery status for a registration OTP attempt to trigger 45s email fallback."""
-
-    permission_classes = [permissions.AllowAny]
-    throttle_classes = [OTPVerifyRateThrottle]
-
-    def get(self, request, log_id):
-        from .messaging_service import refresh_delivery_status
-        from .models import MessagingDeliveryLog
-
-        log_entry = MessagingDeliveryLog.objects.filter(id=log_id, purpose="REGISTRATION_OTP").first()
-        if not log_entry:
-            return Response({"error": "Delivery record not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        current_status = refresh_delivery_status(log_entry)
-        elapsed_seconds = max(0, int((timezone.now() - log_entry.created_at).total_seconds()))
-        suggest_email_fallback = (
-            log_entry.channel == "SMS"
-            and current_status != "DELIVERED"
-            and (elapsed_seconds >= 45 or current_status in ("FAILED", "DROPPED"))
-        )
-        return Response(
-            {
-                "log_id": str(log_entry.id),
-                "channel": log_entry.channel,
-                "provider": log_entry.provider,
-                "status": current_status,
-                "elapsed_seconds": elapsed_seconds,
-                "suggest_email_fallback": suggest_email_fallback,
             }
         )

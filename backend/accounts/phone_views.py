@@ -1,16 +1,11 @@
 import re
-import secrets
-from django.contrib.auth.hashers import check_password, make_password
-from django.core.cache import cache
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
-from accounts.registration_otp import mask_phone
 from accounts.security_service import record_security_audit
 from notifications.models import Notification
-from .messaging_service import get_email_provider, get_sms_provider
 
 
 def normalize_ghana_phone(raw_phone: str) -> str:
@@ -28,14 +23,35 @@ def normalize_ghana_phone(raw_phone: str) -> str:
     return cleaned
 
 
+def _mask_phone_for_audit(phone: str) -> str:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if len(digits) < 4:
+        return "***"
+    return f"{'*' * (len(digits) - 4)}{digits[-4:]}"
+
+
 class StudentPhoneChangeRequestView(APIView):
-    """Sends a 6-digit SMS OTP (10m expiry) to verify a student's new Ghana phone number."""
+    """Validates and updates a student's optional Ghana contact phone number (no SMS verification)."""
 
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
         user = request.user
-        raw_phone = request.data.get("phone_number") or ""
+        raw_phone = (request.data.get("phone_number") or "").strip()
+        if not raw_phone:
+            old_phone = user.phone_number or ""
+            user.phone_number = ""
+            user.save(update_fields=["phone_number", "updated_at"])
+            record_security_audit(
+                action="PROFILE_UPDATED",
+                description=f"Contact phone number cleared (was {_mask_phone_for_audit(old_phone)}).",
+                actor=user,
+                affected_model="User",
+                affected_id=user.id,
+                request=request,
+            )
+            return Response({"message": "Contact phone number removed.", "phone_number": ""})
+
         normalized = normalize_ghana_phone(raw_phone)
         if not normalized:
             return Response(
@@ -43,102 +59,17 @@ class StudentPhoneChangeRequestView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if normalized == normalize_ghana_phone(user.phone_number):
-            return Response(
-                {"error": "This is already your current phone number."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        rl_key = f"phone_change_rl:{user.id}"
-        daily_count = cache.get(rl_key, 0)
-        if daily_count >= 3:
-            return Response(
-                {"error": "Daily limit reached (3 phone number changes per day). Try again tomorrow."},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        code = f"{secrets.randbelow(1000000):06d}"
-        cache.set(
-            f"phone_otp:{user.id}",
-            {
-                "new_phone": normalized,
-                "code_hash": make_password(code),
-                "attempts": 0,
-            },
-            timeout=600,
-        )
-        get_sms_provider().send_sms(
-            normalized,
-            f"AttendX UCC verification code: {code}. Expires in 10 minutes.",
-        )
-        return Response(
-            {"message": f"A 6-digit verification code was sent to {mask_phone(normalized)}."}
-        )
-
-
-class StudentPhoneChangeConfirmView(APIView):
-    """Verifies the 6-digit SMS code (max 5 attempts) and saves the new phone number."""
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    def post(self, request):
-        user = request.user
-        code = (request.data.get("code") or "").strip()
-        otp_key = f"phone_otp:{user.id}"
-        pending = cache.get(otp_key)
-
-        if not pending:
-            return Response(
-                {"error": "Verification code expired or not requested. Please request a new code."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if pending.get("attempts", 0) >= 5:
-            cache.delete(otp_key)
-            return Response(
-                {"error": "Maximum verification attempts exceeded. Please request a new code."},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-        if not code or not check_password(code, pending.get("code_hash", "")):
-            pending["attempts"] = pending.get("attempts", 0) + 1
-            cache.set(otp_key, pending, timeout=600)
-            return Response(
-                {"error": "Invalid verification code."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         old_phone = user.phone_number or ""
-        new_phone = pending["new_phone"]
-        cache.delete(otp_key)
-
-        rl_key = f"phone_change_rl:{user.id}"
-        cache.set(rl_key, cache.get(rl_key, 0) + 1, timeout=86400)
-
-        user.phone_number = new_phone
+        user.phone_number = normalized
         user.save(update_fields=["phone_number", "updated_at"])
         if hasattr(user, "registry_record") and user.registry_record:
-            user.registry_record.phone_number = new_phone
+            user.registry_record.phone_number = normalized
             user.registry_record.save(update_fields=["phone_number", "updated_at"])
-
-        if user.email and not user.email.endswith("@pending.ucc.local"):
-            get_email_provider().send_html(
-                user.email,
-                "AttendX UCC – Your Phone Number Was Changed",
-                (
-                    f"<p>Hello {user.full_name},</p>"
-                    f"<p>Your AttendX phone number was updated to <strong>{mask_phone(new_phone)}</strong>.</p>"
-                    "<p>If you did not make this change, contact the UCC AttendX administrator immediately.</p>"
-                ),
-                (
-                    f"Hello {user.full_name},\n\n"
-                    f"Your AttendX phone number was updated to {mask_phone(new_phone)}.\n"
-                    "If you did not make this change, contact the UCC AttendX administrator immediately."
-                ),
-            )
 
         record_security_audit(
             action="PROFILE_UPDATED",
             description=(
-                f"Phone number updated from {mask_phone(old_phone)} to {mask_phone(new_phone)}."
+                f"Contact phone number updated from {_mask_phone_for_audit(old_phone)} to {_mask_phone_for_audit(normalized)}."
             ),
             actor=user,
             affected_model="User",
@@ -147,8 +78,8 @@ class StudentPhoneChangeConfirmView(APIView):
         )
         return Response(
             {
-                "message": "Phone number verified and updated.",
-                "phone_number": new_phone,
+                "message": "Contact phone number updated.",
+                "phone_number": normalized,
             }
         )
 
@@ -191,4 +122,3 @@ class ReportIncorrectRosterDetailsView(APIView):
         return Response(
             {"message": "Your correction request has been sent to the department administrator."}
         )
-
