@@ -9,6 +9,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions, status
@@ -44,7 +45,11 @@ def _resolve_user(identifier: str):
     if not raw:
         return None
     if "@" in raw:
-        return User.objects.filter(email=raw.lower(), is_active=True).first()
+        low = raw.lower()
+        return User.objects.filter(
+            Q(email__iexact=low) | Q(school_email__iexact=low) | Q(personal_email__iexact=low),
+            is_active=True,
+        ).first()
     norm_idx = normalize_index_number(raw)
     if norm_idx:
         sp = StudentProfile.objects.filter(index_number__iexact=norm_idx).select_related("user").first()
@@ -54,6 +59,19 @@ def _resolve_user(identifier: str):
     if lp and lp.user.is_active:
         return lp.user
     return None
+
+
+def _get_verified_emails(user: User) -> list[tuple[str, str]]:
+    """Returns verified (type, address) pairs. Never includes unverified emails."""
+    verified = []
+    if getattr(user, "school_email_verified", False) and getattr(user, "school_email", None):
+        verified.append(("SCHOOL", user.school_email))
+    if getattr(user, "personal_email_verified", False) and getattr(user, "personal_email", None):
+        verified.append(("PERSONAL", user.personal_email))
+    if not verified and not getattr(user, "school_email", None) and not getattr(user, "personal_email", None):
+        if user.email and not user.email.endswith("@pending.ucc.local"):
+            verified.append(("PRIMARY", user.email))
+    return verified
 
 
 def _constant_time_pad(start_ts: float, target_seconds: float = 0.20):
@@ -97,9 +115,34 @@ class ForgotPasswordLinkRequestView(APIView):
             )
 
         user = _resolve_user(identifier)
+        email_choice = (request.data.get("email_choice") or "").strip().upper()
         now = timezone.now()
 
-        if user and user.email and not user.email.endswith("@pending.ucc.local"):
+        verified_list = _get_verified_emails(user) if user else []
+        if user and len(verified_list) == 2 and email_choice not in ("SCHOOL", "PERSONAL"):
+            from .registration_otp import mask_email
+            return Response(
+                {
+                    "choose_email": True,
+                    "email_options": [
+                        {"type": t, "masked": mask_email(addr)} for t, addr in verified_list
+                    ],
+                    "message": "Choose which verified email should receive your password reset link.",
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        target_reset_email = ""
+        if verified_list:
+            if email_choice in ("SCHOOL", "PERSONAL"):
+                for t, addr in verified_list:
+                    if t == email_choice:
+                        target_reset_email = addr
+                        break
+            if not target_reset_email and email_choice not in ("SCHOOL", "PERSONAL"):
+                target_reset_email = verified_list[0][1]
+
+        if user and target_reset_email:
             PasswordResetToken.objects.filter(user=user, used_at__isnull=True).update(used_at=now)
             raw_token = secrets.token_urlsafe(32)
             PasswordResetToken.objects.create(
@@ -114,7 +157,7 @@ class ForgotPasswordLinkRequestView(APIView):
                 getattr(settings, "APP_BASE_URL", "https://attendx-backend-production-bb6f8a0e.up.railway.app"),
             ).rstrip("/")
             reset_url = f"{frontend_base}/reset-password?token={raw_token}"
-            send_password_reset_email(user.email, user.full_name, reset_url, expiry_minutes=30)
+            send_password_reset_email(target_reset_email, user.full_name, reset_url, expiry_minutes=30)
             record_security_audit(
                 action="PASSWORD_RESET",
                 description="Password reset link requested.",
@@ -223,8 +266,8 @@ class ResetPasswordConfirmView(APIView):
             PasswordResetToken.objects.filter(user=user, used_at__isnull=True).update(used_at=now)
 
         revoke_all_user_sessions(user, actor=user, request=request)
-        if user.email and not user.email.endswith("@pending.ucc.local"):
-            send_password_changed_email(user.email, user.full_name)
+        for _, verified_addr in _get_verified_emails(user):
+            send_password_changed_email(verified_addr, user.full_name)
 
         record_security_audit(
             action="PASSWORD_RESET",
@@ -374,8 +417,8 @@ class SmsPasswordResetConfirmView(APIView):
         token_obj.save(update_fields=["used_at"])
 
         revoke_all_user_sessions(user, actor=user, request=request)
-        if user.email and not user.email.endswith("@pending.ucc.local"):
-            send_password_changed_email(user.email, user.full_name)
+        for _, verified_addr in _get_verified_emails(user):
+            send_password_changed_email(verified_addr, user.full_name)
 
         record_security_audit(
             action="PASSWORD_RESET",
@@ -522,4 +565,144 @@ class ProfileEmailChangeConfirmView(APIView):
             request=request,
         )
         return Response({"message": "Your email address has been updated."})
+
+
+class ProfileVerifyEmailRequestView(APIView):
+    """Sends a 6-digit verification code to verify the student's second (or unverified) email."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from .messaging_service import get_email_provider
+        from .models import RegistrationOTP
+        from .registration_otp import mask_email
+        from .serializers import _email_in_use, _is_disposable_email
+
+        user = request.user
+        email_type = (request.data.get("email_type") or "").strip().upper()
+        if email_type not in ("SCHOOL", "PERSONAL"):
+            return Response({"error": "Specify email_type as SCHOOL or PERSONAL."}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_email = (request.data.get("email") or "").strip().lower()
+        existing_addr = (user.school_email if email_type == "SCHOOL" else user.personal_email) or ""
+        target_email = raw_email or existing_addr
+        if not target_email:
+            return Response({"error": "Enter an email address to verify."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if _is_disposable_email(target_email):
+            return Response({"error": "Disposable or temporary email addresses are not allowed."}, status=status.HTTP_400_BAD_REQUEST)
+        if email_type == "SCHOOL" and not target_email.endswith("@stu.ucc.edu.gh"):
+            return Response({"error": "School email must end in @stu.ucc.edu.gh."}, status=status.HTTP_400_BAD_REQUEST)
+        if email_type == "PERSONAL" and (target_email.endswith("@stu.ucc.edu.gh") or target_email.endswith("@ucc.edu.gh")):
+            return Response({"error": "Personal email must not be a @stu.ucc.edu.gh or @ucc.edu.gh address."}, status=status.HTTP_400_BAD_REQUEST)
+        if _email_in_use(target_email, exclude_user_id=user.id):
+            return Response({"error": "That email address is already linked to another account."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if email_type == "SCHOOL" and user.school_email != target_email:
+            user.school_email = target_email
+            user.school_email_verified = False
+            user.save(update_fields=["school_email", "school_email_verified", "updated_at"])
+        elif email_type == "PERSONAL" and user.personal_email != target_email:
+            user.personal_email = target_email
+            user.personal_email_verified = False
+            user.save(update_fields=["personal_email", "personal_email_verified", "updated_at"])
+
+        if not _check_account_rl(f"verify_2nd:{user.id}", limit=5, window_seconds=3600):
+            return Response({"error": "Too many verification codes requested. Try again later."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+        code = f"{secrets.randbelow(1000000):06d}"
+        now = timezone.now()
+        result = get_email_provider().send_html_with_result(
+            target_email,
+            "AttendX UCC – Verify Your Email Address",
+            f"<p>Your AttendX email verification code is <strong style='font-size:20px;letter-spacing:4px'>{code}</strong>.</p><p>Valid for 10 minutes. Don't share it.</p>",
+            f"Your AttendX code is {code}. Valid for 10 minutes. Don't share it.",
+            purpose="SECOND_EMAIL_VERIFY",
+            otp_created_at=now,
+        )
+        if not result.ok:
+            return Response({"error": "Could not send verification code right now."}, status=status.HTTP_502_BAD_GATEWAY)
+
+        idx = user.student_profile.index_number if hasattr(user, "student_profile") else ""
+        RegistrationOTP.objects.filter(user=user, purpose="SECOND_EMAIL", is_used=False).update(is_used=True)
+        RegistrationOTP.objects.create(
+            user=user,
+            index_number=idx,
+            purpose="SECOND_EMAIL",
+            code_hash=make_password(code),
+            delivery_channel="EMAIL",
+            target_email=target_email,
+            target_email_type=email_type,
+            destination_masked=mask_email(target_email),
+            expires_at=now + timedelta(minutes=10),
+        )
+        return Response(
+            {
+                "message": f"A 6-digit verification code was sent to {mask_email(target_email)}.",
+                "destination": mask_email(target_email),
+            }
+        )
+
+
+class ProfileVerifyEmailConfirmView(APIView):
+    """Confirms the 6-digit code for the student's second email in Profile Settings."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+        from django.contrib.auth.hashers import check_password
+        from .models import RegistrationOTP
+
+        user = request.user
+        code = str(request.data.get("code") or "").strip()
+        if not code.isdigit() or len(code) != 6:
+            return Response({"error": "Enter the 6-digit verification code."}, status=status.HTTP_400_BAD_REQUEST)
+
+        otp = (
+            RegistrationOTP.objects.filter(user=user, purpose="SECOND_EMAIL", is_used=False)
+            .order_by("-created_at")
+            .first()
+        )
+        if not otp:
+            return Response({"error": "No active verification code found. Request a new one."}, status=status.HTTP_400_BAD_REQUEST)
+        if timezone.now() > otp.expires_at:
+            otp.is_used = True
+            otp.save(update_fields=["is_used"])
+            return Response({"error": "This code has expired. Request a new one."}, status=status.HTTP_400_BAD_REQUEST)
+        if otp.attempts >= otp.max_attempts:
+            otp.is_used = True
+            otp.save(update_fields=["is_used"])
+            return Response({"error": "Maximum attempts exceeded. Request a new code."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        if not check_password(code, otp.code_hash):
+            otp.attempts += 1
+            otp.save(update_fields=["attempts"])
+            return Response({"error": "Invalid verification code."}, status=status.HTTP_400_BAD_REQUEST)
+
+        otp.is_used = True
+        otp.save(update_fields=["is_used"])
+
+        update_fields = ["updated_at"]
+        if otp.target_email_type == "SCHOOL":
+            user.school_email = otp.target_email or user.school_email
+            user.school_email_verified = True
+            update_fields.extend(["school_email", "school_email_verified"])
+        else:
+            user.personal_email = otp.target_email or user.personal_email
+            user.personal_email_verified = True
+            update_fields.extend(["personal_email", "personal_email_verified"])
+        if not user.verified_email_type:
+            user.verified_email_type = otp.target_email_type
+            update_fields.append("verified_email_type")
+        user.save(update_fields=update_fields)
+
+        record_security_audit(
+            action="PROFILE_UPDATED",
+            description=f"Verified {otp.target_email_type.lower()} email address.",
+            actor=user,
+            affected_model="User",
+            affected_id=user.id,
+            request=request,
+        )
+        return Response({"message": "Email verified successfully."})
 

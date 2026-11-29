@@ -25,6 +25,20 @@ import SearchableCombobox from '../../components/common/SearchableCombobox';
 
 const ACADEMICS_CACHE_KEY = 'attendx_reg_programmes_v2';
 
+const maskEmailClient = (email) => {
+  const val = (email || '').trim().toLowerCase();
+  if (!val || !val.includes('@')) return '';
+  const [local, domain] = val.split('@', 2);
+  const prefix = local.length >= 2 ? local.slice(0, 2) : local.slice(0, 1);
+  return `${prefix}***@${domain}`;
+};
+
+const maskPhoneClient = (phone) => {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length < 4) return '';
+  return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+};
+
 const StudentRegisterPage = () => {
   const { register, verifyRegistrationOtp } = useAuth();
   const { addToast } = useToast();
@@ -44,6 +58,9 @@ const StudentRegisterPage = () => {
   const [editingDest, setEditingDest] = useState(false);
   const [destInput, setDestInput] = useState('');
   const [alreadyRegistered, setAlreadyRegistered] = useState(false);
+  const [regErrorMsg, setRegErrorMsg] = useState('');
+  const [reportingDispute, setReportingDispute] = useState(false);
+  const [disputeSent, setDisputeSent] = useState(false);
   const [showAccessRequest, setShowAccessRequest] = useState(false);
   const [accessReason, setAccessReason] = useState('');
   const [submittingAccess, setSubmittingAccess] = useState(false);
@@ -51,7 +68,8 @@ const StudentRegisterPage = () => {
   const [formData, setFormData] = useState({
     full_name: '',
     index_number: '',
-    email: '',
+    school_email: '',
+    personal_email: '',
     password: '',
     department_id: '',
     department_name: '',
@@ -59,7 +77,7 @@ const StudentRegisterPage = () => {
     programme_name: '',
     academic_level: '300',
     phone_number: '',
-    preferred_channel: 'EMAIL',
+    preferred_channel: 'AUTO',
   });
 
   useEffect(() => {
@@ -148,13 +166,28 @@ const StudentRegisterPage = () => {
     }));
   };
 
+  const resolvedPreferredChannel = (() => {
+    const hasSchool = Boolean(formData.school_email.trim());
+    const hasPersonal = Boolean(formData.personal_email.trim());
+    const hasPhone = Boolean(maskPhoneClient(formData.phone_number));
+    if (formData.preferred_channel === 'PHONE' && hasPhone) return 'PHONE';
+    if (formData.preferred_channel === 'PERSONAL_EMAIL' && hasPersonal) return 'PERSONAL_EMAIL';
+    if (formData.preferred_channel === 'SCHOOL_EMAIL' && hasSchool) return 'SCHOOL_EMAIL';
+    if (hasSchool) return 'SCHOOL_EMAIL';
+    if (hasPersonal) return 'PERSONAL_EMAIL';
+    return 'AUTO';
+  })();
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setAlreadyRegistered(false);
+    setRegErrorMsg('');
+    setDisputeSent(false);
     try {
       const result = await register({
         ...formData,
+        preferred_channel: resolvedPreferredChannel,
         role: 'STUDENT',
       });
       if (result?.requires_otp) {
@@ -162,6 +195,7 @@ const StudentRegisterPage = () => {
           index_number: result.index_number,
           delivery_ok: result.delivery_ok !== false,
           delivery_channel: result.delivery_channel || 'EMAIL',
+          selected_option: result.selected_option || resolvedPreferredChannel,
           delivery_log_id: result.delivery_log_id || '',
           destination: result.destination || '',
           destinations: result.destinations || {},
@@ -193,14 +227,35 @@ const StudentRegisterPage = () => {
       }
       const firstErr =
         (Array.isArray(data?.error) ? data.error[0] : data?.error) ||
+        data?.school_email?.[0] ||
+        data?.personal_email?.[0] ||
         data?.email?.[0] ||
         data?.index_number?.[0] ||
         data?.password?.[0] ||
         data?.non_field_errors?.[0] ||
         'Registration failed. Please verify all fields.';
+      setRegErrorMsg(firstErr);
       addToast(firstErr, 'error', 'Registration Error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleReportIndexDispute = async () => {
+    if (!formData.index_number.trim()) return;
+    setReportingDispute(true);
+    try {
+      const res = await api.post('/auth/index-dispute/', {
+        index_number: formData.index_number.trim(),
+        full_name: formData.full_name.trim(),
+        email: (formData.school_email || formData.personal_email).trim(),
+      });
+      setDisputeSent(true);
+      addToast(res.data.message, 'success', 'Report Sent');
+    } catch (err) {
+      addToast(err.response?.data?.error || 'Could not submit dispute report.', 'error');
+    } finally {
+      setReportingDispute(false);
     }
   };
 
@@ -209,7 +264,12 @@ const StudentRegisterPage = () => {
     if (!otpStep || !otpCode.trim()) return;
     setVerifyingOtp(true);
     try {
-      await verifyRegistrationOtp(otpStep.index_number, otpCode.trim());
+      const res = await verifyRegistrationOtp(otpStep.index_number, otpCode.trim());
+      if (res?.pending_identity_review) {
+        addToast(res.message, 'info', 'Pending Admin Confirmation');
+        navigate('/login');
+        return;
+      }
       addToast('Your UCC Student account is now verified and active!', 'success', 'Account Activated');
       navigate('/student/dashboard');
     } catch (err) {
@@ -559,25 +619,46 @@ const StudentRegisterPage = () => {
               </div>
             </div>
 
-            {/* Row 2: Institutional Email & Password */}
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/95 mb-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                  <span>Institutional Email</span>
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-blue-200/80 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="email"
-                    required
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    placeholder="student@stu.ucc.edu.gh"
-                    className="ucc-reg-input w-full pl-10 pr-3.5 py-2.5 rounded-xl text-white placeholder-blue-100/45 text-sm font-medium"
-                  />
+            {/* Row 2: Dual Email Fields (School Email + Personal Email) & Password */}
+            <div className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/95 mb-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+                    <span>School Email (@stu.ucc.edu.gh)</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-blue-200/80 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="email"
+                      value={formData.school_email}
+                      onChange={(e) => setFormData({ ...formData, school_email: e.target.value })}
+                      placeholder="student@stu.ucc.edu.gh"
+                      className="ucc-reg-input w-full pl-10 pr-3.5 py-2.5 rounded-xl text-white placeholder-blue-100/45 text-sm font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/95 mb-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white/70" />
+                    <span>Personal Email (Gmail, Yahoo, etc.)</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-blue-200/80 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="email"
+                      value={formData.personal_email}
+                      onChange={(e) => setFormData({ ...formData, personal_email: e.target.value })}
+                      placeholder="you@gmail.com"
+                      className="ucc-reg-input w-full pl-10 pr-3.5 py-2.5 rounded-xl text-white placeholder-blue-100/45 text-sm font-medium"
+                    />
+                  </div>
                 </div>
               </div>
+              <p className="text-[11px] text-blue-200/80 -mt-2">
+                At least one email is required (school email, personal email, or both).
+              </p>
 
               <div>
                 <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/95 mb-1.5">
@@ -722,38 +803,58 @@ const StudentRegisterPage = () => {
               </div>
             </div>
 
-            {/* Preferred Verification Channel */}
+            {/* Preferred Verification Channel (dynamic masked options) */}
             <div
-              className="p-3 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-blue-100/95"
+              className="p-3.5 rounded-xl space-y-2 text-xs text-blue-100/95"
               style={{
                 background: 'rgba(15, 34, 78, 0.42)',
                 border: '1px solid rgba(147, 197, 253, 0.22)',
               }}
             >
-              <span className="font-semibold text-white/95">Send my verification code by:</span>
-              <div className="flex items-center gap-4">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="preferred_channel"
-                    value="EMAIL"
-                    checked={(formData.preferred_channel || 'EMAIL') === 'EMAIL'}
-                    onChange={() => setFormData({ ...formData, preferred_channel: 'EMAIL' })}
-                    className="accent-blue-500"
-                  />
-                  <span>Email (Default)</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="preferred_channel"
-                    value="PHONE"
-                    checked={formData.preferred_channel === 'PHONE'}
-                    onChange={() => setFormData({ ...formData, preferred_channel: 'PHONE' })}
-                    className="accent-blue-500"
-                  />
-                  <span>Phone (SMS)</span>
-                </label>
+              <p className="font-semibold text-white/95">Send my verification code to:</p>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {formData.school_email.trim() && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="preferred_channel"
+                      value="SCHOOL_EMAIL"
+                      checked={resolvedPreferredChannel === 'SCHOOL_EMAIL'}
+                      onChange={() => setFormData({ ...formData, preferred_channel: 'SCHOOL_EMAIL' })}
+                      className="accent-blue-500"
+                    />
+                    <span>School email {maskEmailClient(formData.school_email)}</span>
+                  </label>
+                )}
+                {formData.personal_email.trim() && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="preferred_channel"
+                      value="PERSONAL_EMAIL"
+                      checked={resolvedPreferredChannel === 'PERSONAL_EMAIL'}
+                      onChange={() => setFormData({ ...formData, preferred_channel: 'PERSONAL_EMAIL' })}
+                      className="accent-blue-500"
+                    />
+                    <span>Personal email {maskEmailClient(formData.personal_email)}</span>
+                  </label>
+                )}
+                {maskPhoneClient(formData.phone_number) && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="preferred_channel"
+                      value="PHONE"
+                      checked={resolvedPreferredChannel === 'PHONE'}
+                      onChange={() => setFormData({ ...formData, preferred_channel: 'PHONE' })}
+                      className="accent-blue-500"
+                    />
+                    <span>Phone (SMS) {maskPhoneClient(formData.phone_number)}</span>
+                  </label>
+                )}
+                {!formData.school_email.trim() && !formData.personal_email.trim() && !maskPhoneClient(formData.phone_number) && (
+                  <span className="text-blue-200/75">Enter your school or personal email above to choose.</span>
+                )}
               </div>
             </div>
 
@@ -786,6 +887,25 @@ const StudentRegisterPage = () => {
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
+
+            {regErrorMsg && (
+              <div className="p-3.5 rounded-xl bg-rose-500/20 border border-rose-300/40 text-xs text-rose-100 space-y-2">
+                <p className="font-semibold">{regErrorMsg}</p>
+                {formData.index_number.trim() && !disputeSent && (
+                  <button
+                    type="button"
+                    disabled={reportingDispute}
+                    onClick={handleReportIndexDispute}
+                    className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold cursor-pointer"
+                  >
+                    {reportingDispute ? 'Submitting Report...' : 'This is my index number'}
+                  </button>
+                )}
+                {disputeSent && (
+                  <p className="text-emerald-200 font-semibold">Report submitted to administrators.</p>
+                )}
+              </div>
+            )}
 
             {alreadyRegistered && (
               <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-300/35 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
@@ -850,34 +970,47 @@ const StudentRegisterPage = () => {
 
               <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2 text-xs text-blue-100">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-white">Send my code by:</span>
-                  <div className="flex items-center gap-4">
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="otpChannel"
-                        checked={otpStep.delivery_channel === 'EMAIL'}
-                        onChange={() => handleResendOtp('EMAIL')}
-                        disabled={resendingOtp || resendCooldown > 0}
-                        className="accent-blue-400"
-                      />
-                      <span>
-                        Email {otpStep.destinations?.email ? `(${otpStep.destinations.email})` : ''}
-                      </span>
-                    </label>
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="otpChannel"
-                        checked={otpStep.delivery_channel === 'PHONE'}
-                        onChange={() => handleResendOtp('PHONE')}
-                        disabled={resendingOtp || resendCooldown > 0}
-                        className="accent-blue-400"
-                      />
-                      <span>
-                        Phone (SMS) {otpStep.destinations?.phone ? `(${otpStep.destinations.phone})` : ''}
-                      </span>
-                    </label>
+                  <span className="font-bold text-white">Send my code to:</span>
+                  <div className="flex flex-wrap items-center gap-4">
+                    {otpStep.destinations?.school_email && (
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="otpChannel"
+                          checked={otpStep.selected_option === 'SCHOOL_EMAIL' || (otpStep.delivery_channel === 'EMAIL' && !otpStep.selected_option)}
+                          onChange={() => handleResendOtp('SCHOOL_EMAIL')}
+                          disabled={resendingOtp || resendCooldown > 0}
+                          className="accent-blue-400"
+                        />
+                        <span>School email ({otpStep.destinations.school_email})</span>
+                      </label>
+                    )}
+                    {otpStep.destinations?.personal_email && (
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="otpChannel"
+                          checked={otpStep.selected_option === 'PERSONAL_EMAIL'}
+                          onChange={() => handleResendOtp('PERSONAL_EMAIL')}
+                          disabled={resendingOtp || resendCooldown > 0}
+                          className="accent-blue-400"
+                        />
+                        <span>Personal email ({otpStep.destinations.personal_email})</span>
+                      </label>
+                    )}
+                    {otpStep.destinations?.phone && (
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="otpChannel"
+                          checked={otpStep.delivery_channel === 'PHONE'}
+                          onChange={() => handleResendOtp('PHONE')}
+                          disabled={resendingOtp || resendCooldown > 0}
+                          className="accent-blue-400"
+                        />
+                        <span>Phone (SMS) ({otpStep.destinations.phone})</span>
+                      </label>
+                    )}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-blue-200/80">

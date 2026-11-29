@@ -56,6 +56,10 @@ const ProfileSettings = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [newEmail, setNewEmail] = useState('');
+  const [verifyType, setVerifyType] = useState('');
+  const [verifyEmailInput, setVerifyEmailInput] = useState('');
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifySending, setVerifySending] = useState(false);
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
@@ -554,6 +558,114 @@ const ProfileSettings = () => {
           </button>
         </form>
       </div>
+
+      {/* Student Second Email Verification */}
+      {isStudent && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 sm:p-6 space-y-4">
+          <h3 className="text-base font-extrabold text-[#061430] flex items-center gap-2">
+            <Mail className="w-4 h-4 text-blue-700" />
+            <span>Your Email Addresses</span>
+          </h3>
+          <div className="grid sm:grid-cols-2 gap-4 text-xs">
+            {[
+              { type: 'SCHOOL', label: 'School Email (@stu.ucc.edu.gh)', addr: user?.school_email, verified: user?.school_email_verified },
+              { type: 'PERSONAL', label: 'Personal Email', addr: user?.personal_email, verified: user?.personal_email_verified },
+            ].map((slot) => (
+              <div key={slot.type} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-700">{slot.label}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      slot.verified ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {slot.addr ? (slot.verified ? 'Verified' : 'Unverified') : 'Not Added'}
+                  </span>
+                </div>
+                <p className="font-mono text-slate-800">{slot.addr || '—'}</p>
+                {!slot.verified && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVerifyType(slot.type);
+                      setVerifyEmailInput(slot.addr || '');
+                      setVerifyCode('');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-bold text-[11px] cursor-pointer"
+                  >
+                    {slot.addr ? 'Verify this email' : 'Add & verify email'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {verifyType && (
+            <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 space-y-3 text-xs">
+              <p className="font-bold text-blue-950">
+                Verify {verifyType === 'SCHOOL' ? 'School Email (@stu.ucc.edu.gh)' : 'Personal Email'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="email"
+                  value={verifyEmailInput}
+                  onChange={(e) => setVerifyEmailInput(e.target.value)}
+                  placeholder={verifyType === 'SCHOOL' ? 'you@stu.ucc.edu.gh' : 'you@gmail.com'}
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                />
+                <button
+                  type="button"
+                  disabled={verifySending || !verifyEmailInput.trim()}
+                  onClick={async () => {
+                    setVerifySending(true);
+                    try {
+                      const res = await api.post('/auth/profile/verify-email/request/', {
+                        email_type: verifyType,
+                        email: verifyEmailInput.trim(),
+                      });
+                      addToast(res.data?.message || 'Verification code sent.', 'info');
+                    } catch (err) {
+                      addToast(err.response?.data?.error || 'Could not send code.', 'error');
+                    } finally {
+                      setVerifySending(false);
+                    }
+                  }}
+                  className="px-3 py-2 rounded-lg bg-blue-700 text-white font-bold cursor-pointer"
+                >
+                  Send 6-Digit Code
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6-digit code"
+                  className="w-40 px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={verifyCode.length !== 6}
+                  onClick={async () => {
+                    try {
+                      const res = await api.post('/auth/profile/verify-email/confirm/', { code: verifyCode });
+                      await refreshProfile();
+                      setVerifyType('');
+                      addToast(res.data?.message || 'Email verified!', 'success');
+                    } catch (err) {
+                      addToast(err.response?.data?.error || 'Invalid or expired code.', 'error');
+                    }
+                  }}
+                  className="px-3 py-2 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                >
+                  Confirm Code
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Email Change (Staff/Admin only — Student emails are locked to official roster) */}
       {!isStudent && (

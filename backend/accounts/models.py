@@ -40,6 +40,11 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(unique=True, db_index=True)
+    school_email = models.EmailField(null=True, blank=True, unique=True, db_index=True)
+    personal_email = models.EmailField(null=True, blank=True, unique=True, db_index=True)
+    school_email_verified = models.BooleanField(default=False)
+    personal_email_verified = models.BooleanField(default=False)
+    verified_email_type = models.CharField(max_length=20, blank=True, default="")
     full_name = models.CharField(max_length=180)
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default="STUDENT", db_index=True)
     assigned_department = models.ForeignKey(
@@ -94,6 +99,36 @@ class UserSession(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
+        ordering = ["-created_at"]
+
+
+class IndexDisputeReport(models.Model):
+    """'This is my index number' dispute report when an index number is already claimed."""
+
+    STATUS_CHOICES = (
+        ("OPEN", "Open"),
+        ("RESOLVED", "Resolved"),
+        ("DISMISSED", "Dismissed"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    index_number = models.CharField(max_length=40, db_index=True)
+    reporter_name = models.CharField(max_length=180, blank=True, default="")
+    reporter_email = models.EmailField(blank=True, default="")
+    details = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="OPEN", db_index=True)
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_index_disputes",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "index_dispute_reports"
         ordering = ["-created_at"]
 
 
@@ -211,8 +246,11 @@ class RegistrationOTP(models.Model):
         related_name="registration_otps",
     )
     index_number = models.CharField(max_length=40, db_index=True)
+    purpose = models.CharField(max_length=20, default="STUDENT_REG", db_index=True)
     code_hash = models.CharField(max_length=255)
     delivery_channel = models.CharField(max_length=15, choices=CHANNEL_CHOICES, default="EMAIL")
+    target_email = models.EmailField(blank=True, default="")
+    target_email_type = models.CharField(max_length=20, blank=True, default="")
     destination_masked = models.CharField(max_length=120, blank=True, default="")
     attempts = models.PositiveSmallIntegerField(default=0)
     max_attempts = models.PositiveSmallIntegerField(default=5)
@@ -221,6 +259,36 @@ class RegistrationOTP(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        ordering = ["-created_at"]
+
+
+class IndexDisputeReport(models.Model):
+    """'This is my index number' dispute report when an index number is already claimed."""
+
+    STATUS_CHOICES = (
+        ("OPEN", "Open"),
+        ("RESOLVED", "Resolved"),
+        ("DISMISSED", "Dismissed"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    index_number = models.CharField(max_length=40, db_index=True)
+    reporter_name = models.CharField(max_length=180, blank=True, default="")
+    reporter_email = models.EmailField(blank=True, default="")
+    details = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="OPEN", db_index=True)
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_index_disputes",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "index_dispute_reports"
         ordering = ["-created_at"]
 
 
@@ -305,6 +373,36 @@ class PasswordResetToken(models.Model):
         ordering = ["-created_at"]
 
 
+class IndexDisputeReport(models.Model):
+    """'This is my index number' dispute report when an index number is already claimed."""
+
+    STATUS_CHOICES = (
+        ("OPEN", "Open"),
+        ("RESOLVED", "Resolved"),
+        ("DISMISSED", "Dismissed"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    index_number = models.CharField(max_length=40, db_index=True)
+    reporter_name = models.CharField(max_length=180, blank=True, default="")
+    reporter_email = models.EmailField(blank=True, default="")
+    details = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="OPEN", db_index=True)
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_index_disputes",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "index_dispute_reports"
+        ordering = ["-created_at"]
+
+
 class MessagingDeliveryLog(models.Model):
     """Audit trail of outbound email & SMS delivery attempts (no secrets or OTP codes)."""
 
@@ -364,6 +462,36 @@ class EmailChangeToken(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        ordering = ["-created_at"]
+
+
+class IndexDisputeReport(models.Model):
+    """'This is my index number' dispute report when an index number is already claimed."""
+
+    STATUS_CHOICES = (
+        ("OPEN", "Open"),
+        ("RESOLVED", "Resolved"),
+        ("DISMISSED", "Dismissed"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    index_number = models.CharField(max_length=40, db_index=True)
+    reporter_name = models.CharField(max_length=180, blank=True, default="")
+    reporter_email = models.EmailField(blank=True, default="")
+    details = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="OPEN", db_index=True)
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_index_disputes",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "index_dispute_reports"
         ordering = ["-created_at"]
 
 

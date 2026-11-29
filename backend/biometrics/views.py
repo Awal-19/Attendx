@@ -235,12 +235,17 @@ class FaceEnrollmentView(APIView):
         avg_b = round(float(np.mean(brightnesses)), 2)
         avg_s = round(float(np.mean(sharpnesses)), 2)
 
+        sp = getattr(user, "student_profile", None)
+        is_unconfirmed = bool(
+            sp and not sp.identity_confirmed and sp.identity_review_status != "APPROVED"
+        )
         profile.enrollment_status = "ENROLLED"
         profile.liveness_enabled = config.liveness_required
         profile.model_name = "SFace-2021dec"
         profile.encrypted_template = encrypted_blob
         profile.template_checksum = checksum
         profile.quality_score = avg_q
+        profile.flagged_for_review = is_unconfirmed
         profile.enrolled_at = timezone.now()
         profile.set_expiry(config.retention_days)
         profile.save()
@@ -317,6 +322,7 @@ class AdminBiometricOverviewView(APIView):
                     "min_sharpness": config.min_sharpness,
                     "retention_days": config.retention_days,
                     "allow_non_biometric_alternative": config.allow_non_biometric_alternative,
+                    "strict_identity_confirmation": config.strict_identity_confirmation,
                     "updated_at": config.updated_at.isoformat(),
                 },
             }
@@ -345,6 +351,8 @@ class AdminBiometricConfigView(APIView):
             config.retention_days = max(30, int(data["retention_days"]))
         if "allow_non_biometric_alternative" in data:
             config.allow_non_biometric_alternative = bool(data["allow_non_biometric_alternative"])
+        if "strict_identity_confirmation" in data:
+            config.strict_identity_confirmation = bool(data["strict_identity_confirmation"])
         config.updated_by = request.user
         config.save()
         return Response({"message": "Biometric configuration updated."})

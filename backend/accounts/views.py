@@ -88,11 +88,17 @@ class RegisterView(APIView):
             registry_record = UniversityStudentRecord.objects.get(
                 index_number=user.student_profile.index_number
             )
-            preferred_channel = (request.data.get("preferred_channel") or "EMAIL").strip().upper()
+            preferred_channel = (request.data.get("preferred_channel") or "AUTO").strip().upper()
             otp, result, destinations = issue_and_send_registration_otp(
                 user, registry_record, channel=preferred_channel
             )
-            other_channel = "PHONE" if preferred_channel == "EMAIL" else "EMAIL"
+            other_channel = "EMAIL" if preferred_channel in ("PHONE", "SMS") else (
+                "PHONE" if destinations.get("phone") else (
+                    "PERSONAL_EMAIL" if preferred_channel == "SCHOOL_EMAIL" and destinations.get("personal_email") else (
+                        "SCHOOL_EMAIL" if preferred_channel == "PERSONAL_EMAIL" and destinations.get("school_email") else None
+                    )
+                )
+            )
             other_label = "SMS" if other_channel == "PHONE" else "Email"
             chosen_label = "SMS" if preferred_channel in ("PHONE", "SMS") else "Email"
             return Response(
@@ -101,11 +107,13 @@ class RegisterView(APIView):
                     "delivery_ok": bool(result.ok and otp),
                     "delivery_log_id": result.log_id,
                     "index_number": user.student_profile.index_number,
-                    "delivery_channel": otp.delivery_channel if otp else preferred_channel,
+                    "delivery_channel": otp.delivery_channel if otp else ("PHONE" if preferred_channel in ("PHONE", "SMS") else "EMAIL"),
+                    "selected_option": destinations.get("selected_option") or preferred_channel,
                     "destination": otp.destination_masked if otp else "",
                     "destinations": destinations,
-                    "fallback_channel": other_channel if not result.ok else None,
+                    "fallback_channel": other_channel if (not result.ok and other_channel) else None,
                     "cooldown_seconds": 60 if result.ok else 0,
+                    "identity_confirmed": user.student_profile.identity_confirmed,
                     "message": (
                         f"A 6-digit verification code was sent to {otp.destination_masked}. "
                         "Enter it within 10 minutes to activate your account."

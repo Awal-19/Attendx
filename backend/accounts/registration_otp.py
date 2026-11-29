@@ -87,29 +87,59 @@ def record_sanitized_registration_failure(request, index_number: str, reason: st
     )
 
 
-def _resolve_destinations(user: User, registry_record: UniversityStudentRecord) -> tuple[str, str]:
-    roster_email = (registry_record.institutional_email or "").strip().lower()
-    has_valid_roster_email = bool(
-        roster_email and "@" in roster_email and not roster_email.endswith("@pending.ucc.local")
-    )
-    target_email = roster_email if has_valid_roster_email else (user.email or "").strip().lower()
-    if target_email.endswith("@pending.ucc.local"):
-        target_email = ""
-    target_phone = (registry_record.phone_number or user.phone_number or "").strip()
-    return target_email, target_phone
+def _resolve_destinations(user: User, registry_record: UniversityStudentRecord) -> tuple[str, str, str]:
+    school_email = (getattr(user, "school_email", None) or "").strip().lower()
+    personal_email = (getattr(user, "personal_email", None) or "").strip().lower()
+    if not school_email and not personal_email:
+        fallback = (user.email or "").strip().lower()
+        if fallback and not fallback.endswith("@pending.ucc.local"):
+            if fallback.endswith("@stu.ucc.edu.gh") or fallback.endswith("@ucc.edu.gh"):
+                school_email = fallback
+            else:
+                personal_email = fallback
+    target_phone = (user.phone_number or registry_record.phone_number or "").strip()
+    return school_email, personal_email, target_phone
 
 
 def issue_and_send_registration_otp(
     user: User,
     registry_record: UniversityStudentRecord,
-    channel: str = "EMAIL",
+    channel: str = "AUTO",
 ) -> tuple[RegistrationOTP | None, DeliveryResult, dict]:
-    chosen = "PHONE" if str(channel or "").upper() in ("PHONE", "SMS") else "EMAIL"
-    target_email, target_phone = _resolve_destinations(user, registry_record)
+    raw_ch = str(channel or "AUTO").strip().upper()
+    school_email, personal_email, target_phone = _resolve_destinations(user, registry_record)
     destinations = {
-        "email": mask_email(target_email) if target_email else "",
+        "school_email": mask_email(school_email) if school_email else "",
+        "personal_email": mask_email(personal_email) if personal_email else "",
+        "email": mask_email(school_email or personal_email) if (school_email or personal_email) else "",
         "phone": mask_phone(target_phone) if target_phone else "",
     }
+
+    if raw_ch in ("PHONE", "SMS"):
+        chosen = "PHONE"
+        target_email = ""
+        target_email_type = ""
+        chosen_key = "PHONE"
+    elif raw_ch == "PERSONAL_EMAIL":
+        chosen = "EMAIL"
+        target_email = personal_email
+        target_email_type = "PERSONAL"
+        chosen_key = "PERSONAL_EMAIL"
+    elif raw_ch == "SCHOOL_EMAIL":
+        chosen = "EMAIL"
+        target_email = school_email
+        target_email_type = "SCHOOL"
+        chosen_key = "SCHOOL_EMAIL"
+    else:
+        chosen = "EMAIL"
+        if school_email:
+            target_email = school_email
+            target_email_type = "SCHOOL"
+            chosen_key = "SCHOOL_EMAIL"
+        else:
+            target_email = personal_email
+            target_email_type = "PERSONAL" if personal_email else ""
+            chosen_key = "PERSONAL_EMAIL"
 
     code = f"{secrets.randbelow(1000000):06d}"
     otp_created_at = timezone.now()
@@ -141,7 +171,7 @@ def issue_and_send_registration_otp(
                     ok=False,
                     provider="resend",
                     status="FAILED",
-                    error="No email address is set. Enter your @stu.ucc.edu.gh email or use SMS.",
+                    error="No email address is set for that choice. Enter an email or pick another channel.",
                 ),
                 destinations,
             )
@@ -159,20 +189,24 @@ def issue_and_send_registration_otp(
             purpose="REGISTRATION_OTP",
             otp_created_at=otp_created_at,
         )
-        dest_masked = destinations["email"]
+        dest_masked = mask_email(target_email)
 
     if not result.ok:
         return None, result, destinations
 
-    RegistrationOTP.objects.filter(user=user, is_used=False).update(is_used=True)
+    RegistrationOTP.objects.filter(user=user, purpose="STUDENT_REG", is_used=False).update(is_used=True)
     otp = RegistrationOTP.objects.create(
         user=user,
         index_number=registry_record.index_number,
+        purpose="STUDENT_REG",
         code_hash=make_password(code),
         delivery_channel=chosen,
+        target_email=target_email,
+        target_email_type=target_email_type,
         destination_masked=dest_masked,
         expires_at=timezone.now() + timedelta(minutes=10),
     )
+    destinations["selected_option"] = chosen_key
     return otp, result, destinations
 
 
@@ -200,7 +234,7 @@ class RegisterVerifyOTPView(APIView):
             )
 
         otp = (
-            RegistrationOTP.objects.filter(index_number=idx, is_used=False)
+            RegistrationOTP.objects.filter(index_number=idx, purpose="STUDENT_REG", is_used=False)
             .select_related("user")
             .order_by("-created_at")
             .first()
@@ -251,8 +285,19 @@ class RegisterVerifyOTPView(APIView):
 
         user = otp.user
         user.is_active = True
-        user.save(update_fields=["is_active", "updated_at"])
+        update_user_fields = ["is_active", "updated_at"]
+        if otp.delivery_channel == "EMAIL":
+            if otp.target_email_type == "SCHOOL" or (otp.target_email and otp.target_email == user.school_email):
+                user.school_email_verified = True
+                user.verified_email_type = "SCHOOL"
+                update_user_fields.extend(["school_email_verified", "verified_email_type"])
+            elif otp.target_email_type == "PERSONAL" or (otp.target_email and otp.target_email == user.personal_email):
+                user.personal_email_verified = True
+                user.verified_email_type = "PERSONAL"
+                update_user_fields.extend(["personal_email_verified", "verified_email_type"])
+        user.save(update_fields=update_user_fields)
 
+        strict_blocked = False
         if hasattr(user, "student_profile"):
             sp = user.student_profile
             sp.verification_status = "VERIFIED"
@@ -268,6 +313,11 @@ class RegisterVerifyOTPView(APIView):
                     "updated_at",
                 ]
             )
+            from biometrics.models import BiometricSystemConfig
+            if BiometricSystemConfig.get_active().strict_identity_confirmation:
+                if not sp.identity_confirmed and sp.identity_review_status != "APPROVED":
+                    strict_blocked = True
+
             from students.services import auto_enroll_student_courses
 
             auto_enroll_student_courses(
@@ -287,6 +337,16 @@ class RegisterVerifyOTPView(APIView):
             ),
             notification_type="SYSTEM",
         )
+
+        if strict_blocked:
+            return Response(
+                {
+                    "message": "Your code is verified, but strict mode is enabled. An administrator must confirm your identity before your first sign-in.",
+                    "pending_identity_review": True,
+                    "tokens": None,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         from .views import get_tokens_for_user
 
@@ -344,22 +404,51 @@ class RegisterResendOTPView(APIView):
             )
 
         user = sp.user
-        # Allow unactivated user to update email/phone if they typed a wrong one
+        # Allow unactivated user to update school_email, personal_email, or phone_number
+        from .serializers import _email_in_use, _is_disposable_email
+
         new_email = (request.data.get("email") or "").strip().lower()
-        new_phone = (request.data.get("phone_number") or "").strip()
-        if new_email:
-            if not new_email.endswith("@stu.ucc.edu.gh"):
+        new_school = (request.data.get("school_email") or "").strip().lower()
+        new_personal = (request.data.get("personal_email") or "").strip().lower()
+        channel = (request.data.get("channel") or "AUTO").strip().upper()
+        if new_email and not new_school and not new_personal:
+            if channel == "SCHOOL_EMAIL" or new_email.endswith("@stu.ucc.edu.gh"):
+                new_school = new_email
+            else:
+                new_personal = new_email
+
+        if new_school:
+            if _is_disposable_email(new_school) or not new_school.endswith("@stu.ucc.edu.gh"):
                 return Response(
-                    {"error": "Institutional email must end in @stu.ucc.edu.gh."},
+                    {"error": "School email must be a valid @stu.ucc.edu.gh address."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if User.objects.filter(email=new_email).exclude(id=user.id).exists():
+            if _email_in_use(new_school, exclude_user_id=user.id):
                 return Response(
                     {"error": "That email is already linked to another account."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            user.email = new_email
-            user.save(update_fields=["email", "updated_at"])
+            user.school_email = new_school
+            user.email = new_school
+            user.save(update_fields=["school_email", "email", "updated_at"])
+
+        if new_personal:
+            if _is_disposable_email(new_personal) or new_personal.endswith("@stu.ucc.edu.gh") or new_personal.endswith("@ucc.edu.gh"):
+                return Response(
+                    {"error": "Personal email must be a valid non-UCC email address."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if _email_in_use(new_personal, exclude_user_id=user.id):
+                return Response(
+                    {"error": "That email is already linked to another account."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.personal_email = new_personal
+            if not user.school_email:
+                user.email = new_personal
+            user.save(update_fields=["personal_email", "email", "updated_at"])
+
+        new_phone = (request.data.get("phone_number") or "").strip()
         if new_phone:
             if not normalize_ghana_phone_for_sms(new_phone):
                 return Response(
@@ -369,7 +458,6 @@ class RegisterResendOTPView(APIView):
             user.phone_number = new_phone
             user.save(update_fields=["phone_number", "updated_at"])
 
-        channel = (request.data.get("channel") or "EMAIL").strip().upper()
         otp, result, destinations = issue_and_send_registration_otp(user, registry_record, channel=channel)
         if not result.ok or not otp:
             other = "EMAIL" if channel in ("PHONE", "SMS") else "PHONE"

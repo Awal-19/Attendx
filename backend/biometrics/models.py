@@ -34,6 +34,10 @@ class BiometricSystemConfig(models.Model):
     min_lecture_duration_minutes = models.PositiveSmallIntegerField(default=30)
     max_lecture_duration_minutes = models.PositiveSmallIntegerField(default=240)
     reminder_intervals_minutes = models.CharField(max_length=60, default="1440,60,15")
+    strict_identity_confirmation = models.BooleanField(
+        default=False,
+        help_text="Strict mode: require identity confirmation before first sign-in.",
+    )
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -113,6 +117,7 @@ class StudentBiometricProfile(models.Model):
     encrypted_template = models.BinaryField(null=True, blank=True)
     template_checksum = models.CharField(max_length=64, blank=True, default="")
     quality_score = models.FloatField(default=0.0)
+    flagged_for_review = models.BooleanField(default=False, db_index=True)
     enrolled_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)

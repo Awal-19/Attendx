@@ -477,14 +477,14 @@ class CourseCatalogTests(TestCase):
             department=None,
         )
 
-        # Reject non-@stu.ucc.edu.gh email for index-only student
+        # Reject non-@stu.ucc.edu.gh email in school_email field
         bad_email = self.client.post(
             "/api/auth/register/",
             {
                 "role": "STUDENT",
                 "full_name": "Gifty Twumwaa Owusu",
                 "index_number": "SB/PCM/25/0202",
-                "email": "gifty@gmail.com",
+                "school_email": "gifty@gmail.com",
                 "password": "StrongerPassword!2026",
                 "programme_id": str(bsc_cs.id),
             },
@@ -819,5 +819,238 @@ class MessagingAndOTPReliabilityTests(TestCase):
         self.assertEqual(poll.status_code, 200)
         self.assertTrue(poll.data["suggest_email_fallback"])
         self.assertGreaterEqual(poll.data["elapsed_seconds"], 45)
+
+
+class DualEmailAndIdentityConfirmationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.dept = Department.objects.create(
+            name="Department of Computer Science and Information Technology",
+            code="CSIT",
+            faculty="School of Physical Sciences",
+        )
+        self.prog = Programme.objects.create(
+            name="BSc Computer Science",
+            code="BSC_CS",
+            award="BSc",
+            department=self.dept,
+            duration_years=4,
+        )
+        self.r_school = UniversityStudentRecord.objects.create(
+            index_number="PS/CSC/24/0501",
+            full_name="Kwabena Boateng",
+            institutional_email="k.boateng@stu.ucc.edu.gh",
+            phone_number="+233592007201",
+            name_verified=True,
+        )
+        self.r_personal_match = UniversityStudentRecord.objects.create(
+            index_number="PS/CSC/24/0502",
+            full_name="Akosua Mensah",
+            institutional_email="akosua.m@gmail.com",
+            phone_number="",
+            name_verified=True,
+        )
+        self.r_both = UniversityStudentRecord.objects.create(
+            index_number="PS/CSC/24/0503",
+            full_name="Yaw Osei",
+            institutional_email="y.osei@stu.ucc.edu.gh",
+            phone_number="",
+            name_verified=True,
+        )
+
+    def test_school_only_personal_only_both_and_domain_guards(self):
+        from unittest.mock import MagicMock, patch
+        import json as _json
+        import re as _re
+
+        sent_payloads = []
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.read.return_value = b'{"id":"re_dual_1"}'
+        mock_cm = MagicMock()
+        mock_cm.__enter__.return_value = mock_resp
+        mock_cm.__exit__.return_value = False
+
+        def _capture(req, timeout=7):
+            sent_payloads.append(_json.loads(req.data.decode("utf-8")))
+            return mock_cm
+
+        # 1. Gmail in school_email field is rejected; @stu.ucc.edu.gh in personal_email field is rejected
+        bad_school = self.client.post(
+            "/api/auth/register/",
+            {
+                "role": "STUDENT",
+                "full_name": "Kwabena Boateng",
+                "index_number": "PS/CSC/24/0501",
+                "school_email": "kwabena@gmail.com",
+                "password": "StrongerPassword!2026",
+                "programme_id": str(self.prog.id),
+            },
+            format="json",
+        )
+        self.assertEqual(bad_school.status_code, 400)
+        self.assertIn("school_email", bad_school.data)
+
+        bad_personal = self.client.post(
+            "/api/auth/register/",
+            {
+                "role": "STUDENT",
+                "full_name": "Kwabena Boateng",
+                "index_number": "PS/CSC/24/0501",
+                "personal_email": "k.boateng@stu.ucc.edu.gh",
+                "password": "StrongerPassword!2026",
+                "programme_id": str(self.prog.id),
+            },
+            format="json",
+        )
+        self.assertEqual(bad_personal.status_code, 400)
+        self.assertIn("personal_email", bad_personal.data)
+
+        # 2. School-only registration -> identity confirmed
+        with patch.dict(
+            "os.environ", {"RESEND_API_KEY": "test-resend", "EMAIL_FROM": "AttendX <noreply@attendx.ucc.edu.gh>"}
+        ), patch("accounts.messaging_service.urllib.request.urlopen", side_effect=_capture):
+            r1 = self.client.post(
+                "/api/auth/register/",
+                {
+                    "role": "STUDENT",
+                    "full_name": "Kwabena Boateng",
+                    "index_number": "PS/CSC/24/0501",
+                    "school_email": "k.boateng@stu.ucc.edu.gh",
+                    "password": "StrongerPassword!2026",
+                    "programme_id": str(self.prog.id),
+                    "preferred_channel": "SCHOOL_EMAIL",
+                },
+                format="json",
+            )
+        self.assertEqual(r1.status_code, 201)
+        self.assertTrue(r1.data["identity_confirmed"])
+        self.assertEqual(sent_payloads[-1]["to"], ["k.boateng@stu.ucc.edu.gh"])
+
+        # 3. Personal-only matching roster email -> identity confirmed
+        with patch.dict(
+            "os.environ", {"RESEND_API_KEY": "test-resend", "EMAIL_FROM": "AttendX <noreply@attendx.ucc.edu.gh>"}
+        ), patch("accounts.messaging_service.urllib.request.urlopen", side_effect=_capture):
+            r2 = self.client.post(
+                "/api/auth/register/",
+                {
+                    "role": "STUDENT",
+                    "full_name": "Akosua Mensah",
+                    "index_number": "PS/CSC/24/0502",
+                    "personal_email": "akosua.m@gmail.com",
+                    "password": "StrongerPassword!2026",
+                    "programme_id": str(self.prog.id),
+                    "preferred_channel": "PERSONAL_EMAIL",
+                },
+                format="json",
+            )
+        self.assertEqual(r2.status_code, 201)
+        self.assertTrue(r2.data["identity_confirmed"])
+
+        # 4. Both emails, personal selected -> code goes ONLY to personal; school stays unverified;
+        #    if neither matches roster -> identity unconfirmed & appears on review list
+        self.r_both.institutional_email = "other@stu.ucc.edu.gh"
+        self.r_both.save(update_fields=["institutional_email"])
+        with patch.dict(
+            "os.environ", {"RESEND_API_KEY": "test-resend", "EMAIL_FROM": "AttendX <noreply@attendx.ucc.edu.gh>"}
+        ), patch("accounts.messaging_service.urllib.request.urlopen", side_effect=_capture):
+            r3 = self.client.post(
+                "/api/auth/register/",
+                {
+                    "role": "STUDENT",
+                    "full_name": "Yaw Osei",
+                    "index_number": "PS/CSC/24/0503",
+                    "school_email": "y.osei@stu.ucc.edu.gh",
+                    "personal_email": "yaw.osei@gmail.com",
+                    "password": "StrongerPassword!2026",
+                    "programme_id": str(self.prog.id),
+                    "preferred_channel": "PERSONAL_EMAIL",
+                },
+                format="json",
+            )
+        self.assertEqual(r3.status_code, 201)
+        self.assertFalse(r3.data["identity_confirmed"])
+        self.assertEqual(sent_payloads[-1]["to"], ["yaw.osei@gmail.com"])
+        code_3 = _re.search(r"\b(\d{6})\b", sent_payloads[-1]["html"]).group(1)
+
+        # Verify OTP -> personal_email_verified=True, school_email_verified=False
+        v3 = self.client.post(
+            "/api/auth/register/verify-otp/",
+            {"index_number": "PS/CSC/24/0503", "code": code_3},
+            format="json",
+        )
+        self.assertEqual(v3.status_code, 200)
+        u3 = User.objects.get(student_profile__index_number="PS/CSC/24/0503")
+        self.assertTrue(u3.personal_email_verified)
+        self.assertFalse(u3.school_email_verified)
+        self.assertEqual(u3.verified_email_type, "PERSONAL")
+
+        # Duplicate email across accounts/fields rejected
+        dup = self.client.post(
+            "/api/auth/register/",
+            {
+                "role": "STUDENT",
+                "full_name": "Kwabena Boateng",
+                "index_number": "PS/CSC/24/0501",
+                "personal_email": "yaw.osei@gmail.com",
+                "password": "StrongerPassword!2026",
+                "programme_id": str(self.prog.id),
+            },
+            format="json",
+        )
+        self.assertEqual(dup.status_code, 400)
+
+        # Password reset only uses verified email (yaw.osei@gmail.com), NOT unverified school email
+        sent_payloads.clear()
+        with patch.dict(
+            "os.environ", {"RESEND_API_KEY": "test-resend", "EMAIL_FROM": "AttendX <noreply@attendx.ucc.edu.gh>"}
+        ), patch("accounts.messaging_service.urllib.request.urlopen", side_effect=_capture):
+            fp = self.client.post(
+                "/api/auth/forgot-password/",
+                {"identifier": "y.osei@stu.ucc.edu.gh"},
+                format="json",
+            )
+        self.assertEqual(fp.status_code, 200)
+        self.assertEqual(sent_payloads[-1]["to"], ["yaw.osei@gmail.com"])
+
+        # Admin review list shows u3 as UNCONFIRMED; strict mode blocks login until approved
+        admin = User.objects.create_user(
+            email="admin_rev@ucc.edu.gh",
+            password="StrongerPassword!2026",
+            role="ADMIN",
+            full_name="Admin Rev",
+        )
+        from biometrics.models import BiometricSystemConfig
+        cfg = BiometricSystemConfig.get_active()
+        cfg.strict_identity_confirmation = True
+        cfg.save(update_fields=["strict_identity_confirmation"])
+
+        blocked_login = self.client.post(
+            "/api/auth/student/login/",
+            {"identifier": "yaw.osei@gmail.com", "password": "StrongerPassword!2026"},
+            format="json",
+        )
+        self.assertEqual(blocked_login.status_code, 400)
+
+        self.client.force_authenticate(user=admin)
+        rev_list = self.client.get("/api/auth/registration-review/?status=UNCONFIRMED")
+        self.assertEqual(rev_list.status_code, 200)
+        self.assertTrue(any(s["index_number"] == "PS/CSC/24/0503" for s in rev_list.data["students"]))
+
+        approve_res = self.client.post(
+            f"/api/auth/registration-review/{u3.id}/",
+            {"action": "APPROVE"},
+            format="json",
+        )
+        self.assertEqual(approve_res.status_code, 200)
+
+        self.client.force_authenticate(user=None)
+        ok_login = self.client.post(
+            "/api/auth/student/login/",
+            {"identifier": "yaw.osei@gmail.com", "password": "StrongerPassword!2026"},
+            format="json",
+        )
+        self.assertEqual(ok_login.status_code, 200)
+
 
 

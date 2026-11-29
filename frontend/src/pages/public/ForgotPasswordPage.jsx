@@ -17,6 +17,8 @@ import '../../styles/uccLiquidGlass.css';
 const ForgotPasswordPage = () => {
   const [mode, setMode] = useState('email'); // email | sms
   const [identifier, setIdentifier] = useState('');
+  const [emailOptions, setEmailOptions] = useState([]);
+  const [emailChoice, setEmailChoice] = useState('');
   const [emailSent, setEmailSent] = useState(false);
   const [smsStep, setSmsStep] = useState(1);
   const [smsCode, setSmsCode] = useState('');
@@ -38,11 +40,20 @@ const ForgotPasswordPage = () => {
         ? '/admin'
         : '/login';
 
-  const handleEmailRequest = async (e) => {
+  const handleEmailRequest = async (e, explicitChoice = null) => {
     e.preventDefault();
     setLoading(true);
     try {
-      await api.post('/auth/forgot-password/', { identifier: identifier.trim() });
+      const payload = { identifier: identifier.trim() };
+      const chosen = explicitChoice || emailChoice;
+      if (chosen) payload.email_choice = chosen;
+      const res = await api.post('/auth/forgot-password/', payload);
+      if (res.data?.choose_email && Array.isArray(res.data?.email_options)) {
+        setEmailOptions(res.data.email_options);
+        setEmailChoice(res.data.email_options[0]?.type || 'SCHOOL');
+        return;
+      }
+      setEmailOptions([]);
       setEmailSent(true);
     } catch (err) {
       addToast(err.response?.data?.error || 'Too many requests. Try again later.', 'error');
@@ -169,11 +180,36 @@ const ForgotPasswordPage = () => {
                   type="text"
                   required
                   value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
+                  onChange={(e) => {
+                    setIdentifier(e.target.value);
+                    setEmailOptions([]);
+                    setEmailChoice('');
+                  }}
                   placeholder="e.g. PS/CSC/24/0044 or email@stu.ucc.edu.gh"
                   className="ucc-glass-input w-full min-h-[48px] px-4 py-3 rounded-xl text-sm text-white"
                 />
               </div>
+              {emailOptions.length > 0 && (
+                <div className="p-3 rounded-xl bg-white/10 border border-white/20 space-y-2 text-xs text-blue-100">
+                  <p className="font-bold text-white">Choose which verified email to send the reset link to:</p>
+                  <div className="space-y-1.5">
+                    {emailOptions.map((opt) => (
+                      <label key={opt.type} className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="emailChoice"
+                          checked={emailChoice === opt.type}
+                          onChange={() => setEmailChoice(opt.type)}
+                          className="accent-blue-400"
+                        />
+                        <span>
+                          {opt.type === 'SCHOOL' ? 'School email' : 'Personal email'} ({opt.masked})
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
               <button
                 type="submit"
                 disabled={loading}

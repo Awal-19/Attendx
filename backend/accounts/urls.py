@@ -25,6 +25,8 @@ from .password_reset_views import (
     AdminAssistedStudentResetView,
     ProfileEmailChangeRequestView,
     ProfileEmailChangeConfirmView,
+    ProfileVerifyEmailRequestView,
+    ProfileVerifyEmailConfirmView,
 )
 from .phone_views import (
     StudentPhoneChangeRequestView,
@@ -35,6 +37,11 @@ from .messaging_views import (
     MessagingHealthView,
     MessagingTestSendView,
     MessagingRefreshStatusView,
+)
+from .review_views import (
+    IndexDisputeReportCreateView,
+    RegistrationReviewListView,
+    RegistrationReviewActionView,
 )
 
 urlpatterns = [
@@ -60,6 +67,11 @@ urlpatterns = [
     path("reset-password/sms/", SmsPasswordResetConfirmView.as_view(), name="auth-reset-password-sms"),
     path("profile/email-change/", ProfileEmailChangeRequestView.as_view(), name="auth-profile-email-change"),
     path("profile/email-change/confirm/", ProfileEmailChangeConfirmView.as_view(), name="auth-profile-email-confirm"),
+    path("profile/verify-email/request/", ProfileVerifyEmailRequestView.as_view(), name="auth-profile-verify-email-request"),
+    path("profile/verify-email/confirm/", ProfileVerifyEmailConfirmView.as_view(), name="auth-profile-verify-email-confirm"),
+    path("index-dispute/", IndexDisputeReportCreateView.as_view(), name="auth-index-dispute"),
+    path("registration-review/", RegistrationReviewListView.as_view(), name="auth-registration-review-list"),
+    path("registration-review/<uuid:student_id>/", RegistrationReviewActionView.as_view(), name="auth-registration-review-action"),
     path("users/<uuid:student_id>/admin-reset-link/", AdminAssistedStudentResetView.as_view(), name="auth-admin-student-reset"),
     path("users/", AdminUserManagementView.as_view(), name="admin-users-list"),
     path("users/<uuid:user_id>/", AdminUserManagementView.as_view(), name="admin-users-detail"),

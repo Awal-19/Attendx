@@ -169,6 +169,27 @@ class StudentProfile(models.Model):
         default="SELF_REGISTERED",
     )
     verification_channel = models.CharField(max_length=15, blank=True, default="")
+    identity_confirmed = models.BooleanField(default=True, db_index=True)
+    identity_review_status = models.CharField(
+        max_length=20,
+        choices=(
+            ("CONFIRMED", "Confirmed"),
+            ("UNCONFIRMED", "Pending Review"),
+            ("APPROVED", "Approved"),
+            ("REJECTED", "Rejected"),
+        ),
+        default="CONFIRMED",
+        db_index=True,
+    )
+    identity_reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="identity_reviewed_students",
+    )
+    identity_reviewed_at = models.DateTimeField(null=True, blank=True)
+    identity_review_note = models.CharField(max_length=300, blank=True, default="")
     verified_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

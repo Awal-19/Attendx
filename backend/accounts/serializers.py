@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from django.db import transaction
+from django.db.models import Q
 from django.contrib.auth import authenticate
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.password_validation import validate_password
@@ -44,6 +45,10 @@ class StudentProfileInlineSerializer(serializers.ModelSerializer):
             "admission_year",
             "verification_status",
             "verification_source",
+            "verification_channel",
+            "identity_confirmed",
+            "identity_review_status",
+            "identity_review_note",
             "verified_at",
         ]
 
@@ -80,6 +85,11 @@ class UserProfileSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "email",
+            "school_email",
+            "personal_email",
+            "school_email_verified",
+            "personal_email_verified",
+            "verified_email_type",
             "full_name",
             "role",
             "assigned_department",
@@ -95,7 +105,19 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "registered_courses",
             "biometric_status",
         ]
-        read_only_fields = ["id", "email", "role", "assigned_department", "is_suspended", "date_joined"]
+        read_only_fields = [
+            "id",
+            "email",
+            "school_email",
+            "personal_email",
+            "school_email_verified",
+            "personal_email_verified",
+            "verified_email_type",
+            "role",
+            "assigned_department",
+            "is_suspended",
+            "date_joined",
+        ]
 
     def get_biometric_status(self, obj):
         if obj.role != "STUDENT":
@@ -132,9 +154,49 @@ class UserProfileSerializer(serializers.ModelSerializer):
         ]
 
 
+DISPOSABLE_EMAIL_DOMAINS = {
+    "mailinator.com",
+    "tempmail.com",
+    "10minutemail.com",
+    "guerrillamail.com",
+    "yopmail.com",
+    "trashmail.com",
+    "throwawaymail.com",
+    "temp-mail.org",
+    "getnada.com",
+    "sharklasers.com",
+    "dispostable.com",
+    "fakeinbox.com",
+    "maildrop.cc",
+    "mintemail.com",
+    "mohmal.com",
+    "emailondeck.com",
+}
+
+
+def _is_disposable_email(addr: str) -> bool:
+    if not addr or "@" not in addr:
+        return False
+    domain = addr.split("@", 1)[1].strip().lower()
+    return domain in DISPOSABLE_EMAIL_DOMAINS
+
+
+def _email_in_use(addr: str, exclude_user_id=None) -> bool:
+    if not addr:
+        return False
+    qs = User.objects.filter(
+        Q(email__iexact=addr) | Q(school_email__iexact=addr) | Q(personal_email__iexact=addr)
+    )
+    if exclude_user_id:
+        qs = qs.exclude(id=exclude_user_id)
+    return qs.exists()
+
+
 class RegisterSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=180)
-    email = serializers.EmailField()
+    email = serializers.EmailField(required=False, allow_blank=True, default="")
+    school_email = serializers.EmailField(required=False, allow_blank=True, default="")
+    personal_email = serializers.EmailField(required=False, allow_blank=True, default="")
     password = serializers.CharField(write_only=True, min_length=8)
     role = serializers.ChoiceField(choices=["STUDENT"], default="STUDENT")
     phone_number = serializers.CharField(max_length=30, required=False, allow_blank=True, default="")
@@ -167,13 +229,28 @@ class RegisterSerializer(serializers.Serializer):
     )
 
     def validate_email(self, value):
-        return value.strip().lower()
+        return (value or "").strip().lower()
+
+    def validate_school_email(self, value):
+        return (value or "").strip().lower()
+
+    def validate_personal_email(self, value):
+        return (value or "").strip().lower()
 
     def validate(self, attrs):
+        from .messaging_service import normalize_ghana_phone_for_sms
         from .registration_otp import GENERIC_ROSTER_MISMATCH_MSG
 
         role = attrs.get("role", "STUDENT")
-        email = (attrs.get("email") or "").strip().lower()
+        legacy_email = (attrs.get("email") or "").strip().lower()
+        school_email = (attrs.get("school_email") or "").strip().lower()
+        personal_email = (attrs.get("personal_email") or "").strip().lower()
+        if not school_email and not personal_email and legacy_email:
+            if legacy_email.endswith("@stu.ucc.edu.gh") or legacy_email.endswith("@ucc.edu.gh"):
+                school_email = legacy_email
+            else:
+                personal_email = legacy_email
+
         password = attrs.get("password") or ""
 
         weak_passwords = {"1234567890a", "123456789a", "password123", "qwerty1234", "1234567890"}
@@ -187,26 +264,48 @@ class RegisterSerializer(serializers.Serializer):
             raise serializers.ValidationError({"password": list(exc.messages)[0]})
 
         if role == "STUDENT":
+            if not school_email and not personal_email:
+                raise serializers.ValidationError(
+                    {"error": "Enter at least one email address (your school email or personal email)."}
+                )
+            if school_email:
+                if _is_disposable_email(school_email):
+                    raise serializers.ValidationError(
+                        {"school_email": "Disposable or temporary email addresses are not allowed."}
+                    )
+                if not school_email.endswith("@stu.ucc.edu.gh"):
+                    raise serializers.ValidationError(
+                        {"school_email": "School email must end in @stu.ucc.edu.gh."}
+                    )
+            if personal_email:
+                if _is_disposable_email(personal_email):
+                    raise serializers.ValidationError(
+                        {"personal_email": "Disposable or temporary email addresses are not allowed."}
+                    )
+                if personal_email.endswith("@stu.ucc.edu.gh") or personal_email.endswith("@ucc.edu.gh"):
+                    raise serializers.ValidationError(
+                        {"personal_email": "Personal email must not be a @stu.ucc.edu.gh or @ucc.edu.gh address."}
+                    )
+            if school_email and personal_email and school_email == personal_email:
+                raise serializers.ValidationError(
+                    {"personal_email": "Personal email must be different from your school email."}
+                )
+
             idx = normalize_index_number(attrs.get("index_number"))
             if not is_valid_ucc_index_format(idx):
                 raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
 
             existing_sp = StudentProfile.objects.filter(index_number=idx).select_related("user").first()
             if existing_sp and existing_sp.user.is_active and existing_sp.user.has_usable_password():
-                raise serializers.ValidationError(
-                    {
-                        "error": "An account already exists for this index number.",
-                        "already_registered": True,
-                    }
-                )
-
-            existing_email_user = User.objects.filter(email=email).first()
-            if existing_email_user and (
-                existing_email_user.is_active
-                or not existing_sp
-                or existing_email_user.id != existing_sp.user_id
-            ):
+                # Do not reveal which index numbers exist; use generic message
                 raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
+
+            claim_uid = existing_sp.user_id if existing_sp else None
+            for addr, field_name in ((school_email, "school_email"), (personal_email, "personal_email")):
+                if addr and _email_in_use(addr, exclude_user_id=claim_uid):
+                    raise serializers.ValidationError(
+                        {field_name: "This email address is already linked to an account."}
+                    )
 
             registry_record = lookup_verified_student_record(idx)
             if not registry_record:
@@ -216,29 +315,29 @@ class RegisterSerializer(serializers.Serializer):
             if is_index_only:
                 if not (attrs.get("full_name") or "").strip():
                     raise serializers.ValidationError({"full_name": "Full name is required."})
-                if not email.endswith("@stu.ucc.edu.gh"):
-                    raise serializers.ValidationError(
-                        {"email": "Institutional email must end in @stu.ucc.edu.gh."}
-                    )
             else:
                 if not names_match_tolerantly(attrs.get("full_name"), registry_record.full_name):
                     raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
 
-                roster_email = (registry_record.institutional_email or "").strip().lower()
-                has_valid_roster_email = bool(
-                    roster_email and "@" in roster_email and not roster_email.endswith("@pending.ucc.local")
-                )
-                if has_valid_roster_email:
-                    if email != roster_email:
-                        raise serializers.ValidationError({"error": GENERIC_ROSTER_MISMATCH_MSG})
-                else:
-                    if not (email.endswith("@stu.ucc.edu.gh") or email.endswith("@ucc.edu.gh")):
-                        raise serializers.ValidationError(
-                            {"email": "Institutional email must end in @stu.ucc.edu.gh."}
-                        )
+            roster_email = (registry_record.institutional_email or "").strip().lower()
+            valid_roster_email = (
+                roster_email if roster_email and "@" in roster_email and not roster_email.endswith("@pending.ucc.local") else ""
+            )
+            roster_phone = normalize_ghana_phone_for_sms(registry_record.phone_number or "")
+            typed_phone = normalize_ghana_phone_for_sms(attrs.get("phone_number") or "")
 
+            identity_confirmed = bool(
+                (school_email and valid_roster_email and school_email == valid_roster_email)
+                or (personal_email and valid_roster_email and personal_email == valid_roster_email)
+                or (typed_phone and roster_phone and typed_phone == roster_phone)
+            )
+
+            attrs["school_email"] = school_email
+            attrs["personal_email"] = personal_email
+            attrs["email"] = school_email or personal_email
             attrs["index_number"] = idx
             attrs["_registry_record"] = registry_record
+            attrs["_identity_confirmed"] = identity_confirmed
         elif role == "LECTURER":
             if User.objects.filter(email=email).exists():
                 raise serializers.ValidationError(
@@ -299,6 +398,9 @@ class RegisterSerializer(serializers.Serializer):
             programme = Programme.objects.filter(department=department).first()
 
         registry_record = validated_data.pop("_registry_record", None)
+        identity_confirmed = validated_data.pop("_identity_confirmed", True)
+        school_email = validated_data.get("school_email") or None
+        personal_email = validated_data.get("personal_email") or None
         claimed_user = None
         if role == "STUDENT":
             existing_sp = (
@@ -309,6 +411,11 @@ class RegisterSerializer(serializers.Serializer):
             if existing_sp and (not existing_sp.user.has_usable_password() or not existing_sp.user.is_active):
                 claimed_user = existing_sp.user
                 claimed_user.email = validated_data["email"]
+                claimed_user.school_email = school_email
+                claimed_user.personal_email = personal_email
+                claimed_user.school_email_verified = False
+                claimed_user.personal_email_verified = False
+                claimed_user.verified_email_type = ""
                 claimed_user.full_name = validated_data["full_name"].strip()
                 claimed_user.phone_number = validated_data.get("phone_number", "")
                 claimed_user.institution = validated_data.get("institution", "University of Cape Coast (UCC)")
@@ -318,6 +425,10 @@ class RegisterSerializer(serializers.Serializer):
 
         user = claimed_user or User.objects.create_user(
             email=validated_data["email"],
+            school_email=school_email,
+            personal_email=personal_email,
+            school_email_verified=False,
+            personal_email_verified=False,
             full_name=validated_data["full_name"].strip(),
             password=validated_data["password"],
             role=role,
@@ -348,6 +459,8 @@ class RegisterSerializer(serializers.Serializer):
                     "admission_year": admission_year,
                     "verification_status": "PENDING",
                     "verification_source": "SELF_REGISTERED",
+                    "identity_confirmed": identity_confirmed,
+                    "identity_review_status": "CONFIRMED" if identity_confirmed else "UNCONFIRMED",
                     "verified_at": None,
                 },
             )
@@ -402,8 +515,11 @@ class LoginSerializer(serializers.Serializer):
 
         from .security_service import is_account_locked
 
-        candidate = User.objects.filter(email=user_email).first()
+        candidate = User.objects.filter(
+            Q(email__iexact=user_email) | Q(school_email__iexact=user_email) | Q(personal_email__iexact=user_email)
+        ).first()
         if candidate:
+            user_email = candidate.email
             locked, mins = is_account_locked(candidate)
             if locked:
                 raise serializers.ValidationError(
@@ -424,6 +540,17 @@ class LoginSerializer(serializers.Serializer):
         if expected_roles and user.role not in expected_roles:
             attrs["failed_email"] = user_email
             raise serializers.ValidationError("Invalid credentials.")
+
+        if user.role == "STUDENT" and hasattr(user, "student_profile"):
+            sp = user.student_profile
+            if sp.identity_review_status == "REJECTED":
+                raise serializers.ValidationError("Your registration was rejected by an administrator.")
+            from biometrics.models import BiometricSystemConfig
+            if BiometricSystemConfig.get_active().strict_identity_confirmation:
+                if not sp.identity_confirmed and sp.identity_review_status != "APPROVED":
+                    raise serializers.ValidationError(
+                        "Strict mode is enabled: your account is pending administrator identity confirmation before first sign-in."
+                    )
 
         attrs["user"] = user
         return attrs

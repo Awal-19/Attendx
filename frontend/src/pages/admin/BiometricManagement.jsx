@@ -20,6 +20,7 @@ const BiometricManagement = () => {
     liveness_required: true,
     retention_days: 365,
     allow_non_biometric_alternative: true,
+    strict_identity_confirmation: false,
   });
   const [saving, setSaving] = useState(false);
 
@@ -212,6 +213,17 @@ const BiometricManagement = () => {
                 className="w-4 h-4 accent-blue-700"
               />
               <span>Allow Non-Biometric Alternative</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(config.strict_identity_confirmation)}
+                onChange={(e) =>
+                  setConfig({ ...config, strict_identity_confirmation: e.target.checked })
+                }
+                className="w-4 h-4 accent-blue-700"
+              />
+              <span>Strict mode: require identity confirmation before first sign-in</span>
             </label>
           </div>
 
